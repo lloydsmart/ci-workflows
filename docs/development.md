@@ -44,6 +44,7 @@ Either file can be copied and run with Node 24 alone. Both print `CI Workflows d
 | [Impact adapter](../src/adapters/impact.ts) | Acquire bounded committed evidence for the selected ranges and candidate revision. The shared assessment identifies affected and unaffected targets and carries gaps forward. |
 | [Configuration loader](../src/adapters/policy.ts) and [policy engine](../src/core/policy) | Parse a bounded snapshot file, verify the binding to the selected policy revision, resolve admissible fields and preserve coverage evidence for the planner. [Schema, examples and trust contract](architecture/configuration.md) |
 | [Internal planner](../src/core/planning/index.ts) and [acquisition adapter](../src/adapters/planning.ts) | Compose identified discovery and policy, assess expected tasks, and issue the versioned planning hand-off. The production adapter supplies the empty reviewed catalogue. [Planning contract](architecture/validation-planning.md) |
+| [Aggregate evaluator](../src/core/results/index.ts) | Verify the planner return and independently established invocation, reconcile evidence and coverage, and produce a version 1 decision. [Result contract](architecture/aggregate-results.md) |
 | [Build script](../scripts/bundle.ts) and [tests](../tests) | Development-only bundling, byte comparison and tests. |
 | [dist](../dist) | Generated JavaScript distributed alongside its corresponding source. |
 
@@ -54,6 +55,8 @@ For a focused Phase 2C check run `node --test tests/modules.test.ts "tests/impac
 Run `node --test "tests/policy*.test.ts"` for the Phase 2D.1 checks. They load the documented examples, exercise untrusted YAML and partially staged files, compare candidate and trusted fields, and join policy to committed impact evidence in a disposable repository. They simulate an independently authorised input for each run type. Hosted source verification and actual validator behaviour require later integration tests.
 
 Run `node --test "tests/planning*.test.ts"` for the Phase 2D.2 checks. The integration fixture builds actual Git objects, selects a hosted comparison and captures a partially staged checkout. Unit fixtures exercise reviewed invocations, grants, missing controls, policy-sensitive impact, canonical identities and planning failures. Positive readiness examples use synthetic controls. Both distributed entry points still run only `about`.
+
+Run `node --test "tests/result*.test.ts"` for Phase 2E. Fixtures select an actual in-process planner return, supply reviewed test invocations and independently construct report deliveries and host observations. Check extensions through `evaluateAggregate` as well as the evidence readers. Exercise the reported findings, validation contract, host status, exact scope and producer independently. The authority for an execution integration and its native exit-status mapping needs separate review. [Execution evidence contract](architecture/execution-evidence.md)
 
 ## Dependency and provenance review
 
