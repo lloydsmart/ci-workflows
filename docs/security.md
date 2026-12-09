@@ -15,6 +15,8 @@ The platform will evaluate changes from contributors who can control the tested 
 
 The owner establishes standing grants outside the control of the candidate change. Re-evaluate the intended invocation against those grants after discovery and impact analysis, including during full-validation fallback. The exact trusted policy revision for each event remains an implementation question. [Execution authority](adr/0001-execution-authority.md) · [Configuration precedence](adr/0008-configuration.md)
 
+The internal Phase 2C registry comes from platform code. A candidate manifest, lint configuration or executable script can supply applicability evidence and widen the assessed scope. Even full selection leaves execution authority, configuration and requiredness for the planner to resolve. An unresolved input must stay visible when a required capability or enforceable invocation is missing. [Module registry and impact](architecture/module-registry-and-impact.md)
+
 ## What crosses each boundary?
 
 | Boundary | Required behaviour |
