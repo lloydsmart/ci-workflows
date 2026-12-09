@@ -19,6 +19,8 @@ The internal registry comes from platform code. A candidate manifest or lint con
 
 The Phase 2D.2 planner takes reviewed contracts and run-bound control evidence from the platform. The repository adapter supplies an empty catalogue. Tests supply synthetic contracts to exercise exact project, source, resource and opt-in checks. A missing contract, unavailable control or unresolved boundary leaves required work outstanding. The gate must obtain its scanner expectation independently of the planner. A digest binds a record to its contents. Host integration must still authenticate the producer. [Authority assessment and scanner hand-off](architecture/validation-planning.md)
 
+The Phase 2E evaluator accepts the exact immutable return selected by the trusted coordinator. It recomputes identities and checks the planning relationships before matching ordinary evidence. The scanner has a separate input channel and policy digest, derived outside candidate control, so a failed planner cannot suppress the scanner obligation. The coordinator must establish the permitted producer and its execution observations independently of the worker. Anyone able to call trusted constructors or supply both host and worker channels already resides within this process’s trust boundary. Isolation, authenticated transport and independently monitored execution belong to later phases. [Plan receipt and gate](architecture/aggregate-results.md) · [Execution evidence](architecture/execution-evidence.md)
+
 ## What crosses each boundary?
 
 | Boundary | Required behaviour |

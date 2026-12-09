@@ -6,7 +6,7 @@ The local CLI will use the same engine for working-tree and staged-file validati
 
 ## Development status
 
-Phase 2D.1 merged through PR #6 with identified trusted policy and field-level resolution. Phase 2D.2 is under owner review. Its internal planner records the tasks, authority and outstanding coverage for a committed, staged or working-tree snapshot. All ten modules remain declarations. The public CLI and action expose the informational `about` operation. [Validation planning](docs/architecture/validation-planning.md) · [Configuration and trusted policy](docs/architecture/configuration.md)
+Phase 2D.2 merged through PR #7. Its planner identifies tasks, authority and coverage for a committed, staged or working-tree snapshot. Phase 2E awaits owner review. The internal evaluator reconciles that plan with task reports, independent host observations and the repository secret scan. Tests use synthetic execution evidence. All ten production modules remain declarations, and both distributed entry points expose only the informational `about` operation. [Aggregate results](docs/architecture/aggregate-results.md) · [Validation planning](docs/architecture/validation-planning.md)
 
 Consumer validation and releases are future work. The first release, v0.1.0, targets one complete path from discovery to results, with Homelab as the first consumer. The v0.2.0 target is coverage of the owner's existing CI across eleven repositories.
 

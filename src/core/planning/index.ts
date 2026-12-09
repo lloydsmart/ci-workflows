@@ -22,7 +22,51 @@ import {
 import { resolveScopes } from "./scope.ts";
 
 const version = 1 as const;
-type Digest = (data: unknown) => string;
+export type PlanDigest = (data: unknown) => string;
+
+const issuedOutcomes = new WeakSet<object>();
+const identifiedBindings = new WeakSet<object>();
+const scannerExpectations = new WeakSet<object>();
+// Retain the identity of the scope resolver's projections and invocation
+// assessments before assembling the envelope. This also commits to positive
+// support decisions represented by an omission with no unavailableSupport row.
+const resolvedWork = new WeakMap<object, string>();
+
+export function isIssuedPlanningOutcome(
+  value: unknown,
+): value is PlanningOutcome {
+  return (
+    typeof value === "object" && value !== null && issuedOutcomes.has(value)
+  );
+}
+
+function workIdentity(
+  partitions: unknown,
+  coverage: unknown,
+  work: unknown,
+  digest: PlanDigest,
+) {
+  return digest(["resolved-planning-work-v1", partitions, coverage, work]);
+}
+
+export function matchesResolvedWork(
+  plan: ValidationPlan,
+  work: readonly Omit<PlannedTask, "id">[],
+  digest: PlanDigest,
+) {
+  return (
+    resolvedWork.get(plan) ===
+    workIdentity(plan.partitions, plan.coverage, work, digest)
+  );
+}
+
+export function planIdentity(body: unknown, digest: PlanDigest) {
+  return digest(["validation-plan-v1", body]);
+}
+
+export function taskIdentity(planId: string, ordinal: number) {
+  return `task-v1/${planId}/${ordinal}`;
+}
 
 // The digest bounds the plain-data graph before copying. Preserve only
 // resolver-owned immutable policy/context receipts. All other evidence can
@@ -53,10 +97,10 @@ export interface PlanningInputs {
   readonly invocations?: InvocationEvidence;
 }
 
-export function identifyPlanningRequest(run: PolicyRun, platform: string) {
+export function identifyPlanningRequest(run: unknown, platform: string) {
   const commit = objectId(platform);
   if (!commit) throw new Error("Invalid platform implementation");
-  return Object.freeze({
+  const binding = Object.freeze({
     run: identifyPolicyRun(run),
     implementation: Object.freeze({
       repository: "lloydsmart/ci-workflows",
@@ -64,10 +108,17 @@ export function identifyPlanningRequest(run: PolicyRun, platform: string) {
     } as const),
     registryVersion: moduleRegistry.version,
   });
+  identifiedBindings.add(binding);
+  return binding;
 }
-type Binding = ReturnType<typeof identifyPlanningRequest>;
+export type PlanningBinding = ReturnType<typeof identifyPlanningRequest>;
 
-export function scannerExpectation(binding: Binding | null, digest: Digest) {
+export function scannerExpectation(
+  binding: PlanningBinding | null,
+  digest: PlanDigest,
+) {
+  if (binding !== null && !identifiedBindings.has(binding))
+    throw new Error("Unverified planning binding");
   const expectation = {
     capability: "secrets.scan",
     scope: "repository",
@@ -76,32 +127,40 @@ export function scannerExpectation(binding: Binding | null, digest: Digest) {
     delivery: "independent",
     binding,
   } as const;
-  return Object.freeze({
+  const scanner = Object.freeze({
     ...expectation,
     id: binding ? digest(["independent-scan-v1", expectation]) : null,
   });
+  scannerExpectations.add(scanner);
+  return scanner;
 }
 
-type Failure =
-  | "invalid-identity"
-  | "policy-provenance"
-  | "input-acquisition"
-  | "invalid-policy-inputs"
-  | "invalid-invocation-evidence"
-  | "invalid-impact-inputs"
-  | "scope-resolution"
-  | "plan-encoding";
+const failureReasons = [
+  "invalid-identity",
+  "policy-provenance",
+  "input-acquisition",
+  "invalid-policy-inputs",
+  "invalid-invocation-evidence",
+  "invalid-impact-inputs",
+  "scope-resolution",
+  "plan-encoding",
+] as const;
+type Failure = (typeof failureReasons)[number];
 
 export function planningFailure(
   scanner: ReturnType<typeof scannerExpectation>,
   reason: Failure,
 ) {
-  return Object.freeze({
+  if (!scannerExpectations.has(scanner) || !failureReasons.includes(reason))
+    throw new Error("Invalid planning failure");
+  const outcome = Object.freeze({
     version,
     status: "planning-failed",
     reason,
     scanner,
   } as const);
+  issuedOutcomes.add(outcome);
+  return outcome;
 }
 
 // This join consumes only bounded in-process acquisition products. No file
@@ -110,7 +169,7 @@ export function buildValidationPlan(
   run: PolicyRun,
   platform: string,
   inputs: PlanningInputs,
-  digest: Digest,
+  digest: PlanDigest,
 ) {
   let scanner = scannerExpectation(null, digest);
   let phase: Failure = "invalid-identity";
@@ -201,7 +260,25 @@ export function buildValidationPlan(
         unavailableSupport.push(evidence);
     }
     const { projects, workspaces } = inputs.impact.discovery;
-    const { unresolved: _classifiedGaps, ...impactEvidence } = impact;
+    const { unresolved, ...impactEvidence } = impact;
+    if (
+      coverage.gaps.length !== unresolved.length ||
+      !coverage.gaps.every((group, i) => {
+        const raw = unresolved[i];
+        return (
+          raw &&
+          group.identity === raw.identity &&
+          group.observations.length === raw.gaps.length &&
+          group.observations.every(
+            (row, index) => row.evidence === raw.gaps[index],
+          )
+        );
+      })
+    )
+      throw new Error("Incomplete discovery gap classification");
+    const obligations = { ...coverage, unavailableSupport };
+    phase = "plan-encoding";
+    const resolved = workIdentity(partitions, obligations, work, digest);
     const body = {
       version,
       binding,
@@ -213,19 +290,18 @@ export function buildValidationPlan(
       workspaces,
       invocations: invocations.evidence,
       partitions,
-      coverage: { ...coverage, unavailableSupport },
+      coverage: obligations,
       tasks: work,
     } as const;
-    phase = "plan-encoding";
-    const id = digest(["validation-plan-v1", body]);
+    const id = planIdentity(body, digest);
     const tasks = work.map((task, ordinal) => ({
       ...task,
-      id: `task-v1/${id}/${ordinal}`,
+      id: taskIdentity(id, ordinal),
     }));
     const receipts: Map<object, unknown> = new Map();
     for (const immutable of [policy, context, ...impact.baselines])
       receipts.set(immutable, immutable);
-    return freezeCopy(
+    const outcome = freezeCopy(
       {
         version,
         status: "planned",
@@ -234,6 +310,9 @@ export function buildValidationPlan(
       } as const,
       receipts,
     );
+    issuedOutcomes.add(outcome);
+    resolvedWork.set(outcome.plan, resolved);
+    return outcome;
   } catch {
     return planningFailure(scanner, phase);
   }
