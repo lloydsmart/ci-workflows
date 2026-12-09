@@ -11,12 +11,18 @@ export function decodeUtf8(bytes: Buffer): string {
 }
 
 // -r -t emits each directory before its contents, including empty trees.
-export function parseTree(bytes: Buffer, width: number): TreeEntry[] {
+export function parseTree(
+  bytes: Buffer,
+  width: number,
+  maxEntries = Infinity,
+): TreeEntry[] {
   const entries: TreeEntry[] = [];
   const seen = new Set<string>();
   const directories = new Set([""]);
   let offset = 0;
   while (offset < bytes.length) {
+    if (entries.length >= maxEntries)
+      throw new Error("Snapshot entry limit exceeded");
     const end = bytes.indexOf(0, offset);
     const tab = bytes.indexOf(9, offset);
     if (end < 0 || tab < offset || tab >= end)

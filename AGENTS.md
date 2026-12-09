@@ -4,7 +4,7 @@ The owner coordinates architecture separately and records accepted decisions in 
 
 ## Scope and owner authorisation
 
-- Phase 1 established the TypeScript foundation, information-only entry points and bootstrap CI. Phase 2A authorises the internal immutable Git revision model, read-only tree and blob access, event comparison selection and their tests and documentation. Working-tree and index snapshots, discovery, impact analysis beyond change evidence, modules and their registry, planning, policy, provisioning and consumer validation require a subsequent authorised phase.
+- Phase 1 established the TypeScript foundation, information-only entry points and bootstrap CI. Phase 2A established immutable Git revisions and event comparison evidence. Phase 2B.1 authorises internal read-only index and working-tree snapshots, a common inventory and content-access contract, and their tests and documentation. Capability discovery belongs to Phase 2B.2. Discovery, impact policy, modules and their registry, planning, provisioning and consumer validation require subsequent owner authorisation.
 - Make subsequent changes on feature branches and submit them through pull requests as the normal route to `main`. Obtain explicit owner authorisation before opening a pull request.
 - Obtain explicit owner authorisation before staging, committing, pushing, tagging, publishing or modifying Git configuration. Permission for one operation does not imply permission for the others.
 - For an authorised commit, use the owner's existing GPG signing configuration. Verify the resulting commit signature with `git verify-commit` and check the signer against the intended owner key before reporting the commit as signed. Preserve the signing configuration if signing or verification fails.

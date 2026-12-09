@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   HistoryUnavailable,
   objectId,
@@ -9,6 +10,12 @@ import {
   type TreeEntry,
 } from "../core/revision.ts";
 import { outputLimit, runGit, success, type GitOutput } from "./git-process.ts";
+import type { RepositorySnapshot, SnapshotSource } from "../core/snapshot.ts";
+import { workingSelection } from "./git-ignore.ts";
+import { readIndex } from "./git-index.ts";
+import { captureObjects, parseObjectInfo } from "./git-snapshot-objects.ts";
+import { SnapshotBuilder, type SnapshotLimits } from "./snapshot.ts";
+import { captureWorkingTree } from "./working-tree.ts";
 import { compareTrees } from "../core/tree-changes.ts";
 import { decodeUtf8, parseTree } from "./git-tree.ts";
 
@@ -124,11 +131,21 @@ export class GitRepository {
 
   private read(
     args: string[],
-    options: { input?: string; prefix?: number } = {},
+    options: {
+      input?: string;
+      prefix?: number;
+      maxOutput?: number;
+      timeoutMs?: number;
+    } = {},
+    budget?: SnapshotBuilder,
   ) {
     return runGit(
       [`--git-dir=${this.privateDir}`, "-c", "core.commitGraph=false", ...args],
-      { objectDirectory: this.objectDirectory, ...options },
+      {
+        objectDirectory: this.objectDirectory,
+        ...options,
+        ...(budget && { timeoutMs: budget.remainingMs() }),
+      },
     );
   }
 
@@ -176,43 +193,38 @@ export class GitRepository {
     return this.resolve(requireId(line(output), this.width));
   }
 
-  private async info(id: ObjectId) {
+  private async info(id: ObjectId, budget?: SnapshotBuilder) {
     requireId(id, this.width);
     const result = line(
       success(
-        await this.read(["cat-file", "--batch-check"], { input: `${id}\n` }),
+        await this.read(
+          ["cat-file", "--batch-check"],
+          { input: `${id}\n` },
+          budget,
+        ),
       ),
     );
-    if (result === `${id} missing`) return undefined;
-    const fields = result.split(" ");
-    const [name, type, size] = fields;
-    if (
-      fields.length !== 3 ||
-      id !== name ||
-      !type ||
-      !["commit", "tree", "blob", "tag"].includes(type) ||
-      !size ||
-      !/^(0|[1-9][0-9]*)$/.test(size) ||
-      !Number.isSafeInteger(Number(size))
-    ) {
-      throw new Error("Malformed Git object information");
-    }
-    return { type, size: Number(size) };
+    return parseObjectInfo(result, id);
   }
 
-  private async commit(id: ObjectId) {
-    const info = await this.info(id);
+  private async commit(id: ObjectId, budget?: SnapshotBuilder) {
+    const info = await this.info(id, budget);
     if (info?.type !== "commit") return undefined;
     if (info.size > outputLimit)
       throw new HistoryUnavailable("Git commit exceeds read limit");
-    const bytes = success(await this.read(["cat-file", "commit", id]));
+    const bytes = success(
+      await this.read(["cat-file", "commit", id], {}, budget),
+    );
     if (bytes.length !== info.size) throw new Error("Truncated Git commit");
     return commitHeaders(bytes, this.width);
   }
 
-  async resolve(id: ObjectId): Promise<Revision | undefined> {
-    const commit = await this.commit(id);
-    if (!commit || (await this.info(commit.tree))?.type !== "tree")
+  async resolve(
+    id: ObjectId,
+    budget?: SnapshotBuilder,
+  ): Promise<Revision | undefined> {
+    const commit = await this.commit(id, budget);
+    if (!commit || (await this.info(commit.tree, budget))?.type !== "tree")
       return undefined;
     return { commit: id, tree: commit.tree };
   }
@@ -244,23 +256,89 @@ export class GitRepository {
       .map((value) => requireId(value, this.width));
   }
 
-  async inventory(revision: Revision): Promise<TreeEntry[]> {
-    const known = await this.resolve(revision.commit);
+  async inventory(
+    revision: Revision,
+    budget?: SnapshotBuilder,
+  ): Promise<TreeEntry[]> {
+    const known = await this.resolve(revision.commit, budget);
     if (!known) throw new HistoryUnavailable("Missing inventory revision");
     if (known.tree !== revision.tree)
       throw new Error("Commit and inventory tree do not match");
-    const result = await this.read([
-      "ls-tree",
-      "-r",
-      "-t",
-      "-z",
-      "--full-tree",
-      known.tree,
-      "--",
-    ]);
+    const result = await this.read(
+      ["ls-tree", "-r", "-t", "-z", "--full-tree", known.tree, "--"],
+      budget
+        ? {
+            maxOutput:
+              budget.limits.maxPathBytes +
+              budget.limits.maxEntries * (this.width + 16),
+          }
+        : {},
+      budget,
+    );
     if (result.status !== 0)
       throw new HistoryUnavailable("Unreadable inventory tree");
-    return parseTree(success(result), this.width);
+    return parseTree(success(result), this.width, budget?.limits.maxEntries);
+  }
+
+  async snapshot(
+    source: SnapshotSource,
+    limits?: Partial<SnapshotLimits>,
+  ): Promise<RepositorySnapshot> {
+    const builder = new SnapshotBuilder(limits);
+    const kind = source.kind;
+    if (kind === "committed") {
+      const revision = { ...source.revision };
+      const entries = await this.inventory(revision, builder);
+      await captureObjects(entries, builder, this.read.bind(this));
+      return builder.finish({ kind, revision });
+    }
+
+    if (kind !== "staged" && kind !== "working-tree")
+      throw new Error("Unsupported repository snapshot mode");
+    const root = dirname(this.sourceDir);
+    const index = await readIndex(root, this.width, builder);
+    if (kind === "staged") {
+      await captureObjects(index, builder, this.read.bind(this));
+      return builder.finish({ kind });
+    }
+
+    const selected = await workingSelection(
+      root,
+      this.privateDir,
+      index,
+      builder,
+    );
+    const candidates = [
+      ...index.map((tracked) => ({ path: tracked.path, tracked })),
+      ...selected.untracked.map((path) => ({ path })),
+    ];
+    await captureWorkingTree(root, candidates, builder);
+
+    const finalIndex = await readIndex(root, this.width, builder);
+    if (
+      !isDeepStrictEqual(index, finalIndex) ||
+      !isDeepStrictEqual(
+        selected,
+        await workingSelection(root, this.privateDir, finalIndex, builder),
+      )
+    ) {
+      throw new Error("Working-tree selection changed during acquisition");
+    }
+    const snapshot = builder.finish({ kind });
+    // An ignored untracked .gitignore may legitimately affect selection
+    // without appearing in the inventory. Every selected rule must agree.
+    const inventory = new Map(
+      snapshot.entries.map((entry) => [entry.path, entry]),
+    );
+    for (const { path } of candidates) {
+      if (!selected.rules.has(path)) continue;
+      const entry = inventory.get(path);
+      const captured = entry?.type === "file" ? entry.digest : undefined;
+      if (selected.rules.get(path) !== captured)
+        throw new Error("Ignore file changed during working-tree acquisition");
+    }
+    builder.checkDeadline();
+    return snapshot;
   }
 
   async compare(before: Revision, after: Revision) {
