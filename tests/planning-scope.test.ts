@@ -288,13 +288,19 @@ test("unaffected explicit sources still require capability support, respecting e
   assert.deepEqual(
     answer.partitions
       .filter((p) => p.requiresSupport)
-      .map((p) => [p.capability, p.sources]),
-    [["python.lint", ["app/tests/legacy.py", "app/tests/shared.py"]]],
-  );
-  assert.ok(
-    answer.partitions.some(
-      (p) => p.disposition === "adoption-unchanged" && !p.requiresSupport,
-    ),
+      .map((p) => [p.capability, p.disposition, p.sources]),
+    [
+      [
+        "python.format",
+        "adoption-unchanged",
+        ["app/tests/legacy.py", "app/tests/shared.py"],
+      ],
+      [
+        "python.lint",
+        "unaffected",
+        ["app/tests/legacy.py", "app/tests/shared.py"],
+      ],
+    ],
   );
 });
 
@@ -404,7 +410,8 @@ test("an observed required target cannot discharge a second plausible source wit
       ]),
     [
       ["app/custom.yaml", "unresolved-yaml-purpose", ["compose.validate"]],
-      ["app/maybe-script", "header-limit", ["shell.lint"]],
+      ["app/exempt", "header-limit", ["shell.format"]],
+      ["app/maybe-script", "header-limit", ["shell.lint", "shell.format"]],
     ],
   );
   assert.ok(previous.observations.every((item) => !item.blockingFor.length));

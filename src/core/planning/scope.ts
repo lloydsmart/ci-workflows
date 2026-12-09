@@ -221,7 +221,8 @@ export function resolveScopes(
       const binding = authorityKey(target, source);
       const witness = coverageGap(target, source);
       const requiresSupport =
-        disposition === "unaffected" &&
+        (disposition === "unaffected" ||
+          disposition === "adoption-unchanged") &&
         settings.requirement === "required" &&
         explicitlyRequired(target.module, dir);
       // An identical effective invocation can cover multiple policy rows.
@@ -267,15 +268,11 @@ export function resolveScopes(
       )
         return false;
       const effective = effectiveAt(dir, capability);
-      if (effective.requirement.value !== "required") return false;
-      const disposition = sourceDisposition(
-        gap.path,
-        effective,
-        "affected",
-        changed,
-      );
+      // Adoption limits execution. A plausible, non-excluded candidate still
+      // needs applicability evidence for an explicit coverage declaration.
       return (
-        disposition === "selected" || disposition === "adoption-unavailable"
+        effective.requirement.value === "required" &&
+        !effective.exclusions.value.includes(gap.path)
       );
     });
   }

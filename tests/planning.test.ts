@@ -19,14 +19,22 @@ import { makeRepository } from "./repository-fixture.ts";
 
 const repository = "owner/sample";
 const platform = "1".repeat(40);
-function snapshot() {
-  const commit = objectId("2".repeat(40));
+function snapshot(
+  commitDigit = "2",
+  files: Record<string, string> = {
+    "a.md": "text\n",
+    "nested/a.md": "text\n",
+    "new.xyz": "text\n",
+    "sample.py": "text\n",
+  },
+) {
+  const commit = objectId(commitDigit.repeat(40));
   const tree = objectId("3".repeat(40));
   assert.ok(commit && tree);
   const revision = { repository, commit, tree };
   const builder = new SnapshotBuilder();
-  for (const path of ["a.md", "nested/a.md", "new.xyz", "sample.py"])
-    builder.addBlob(path, "100644", Buffer.from("text\n"));
+  for (const [path, content] of Object.entries(files))
+    builder.addBlob(path, "100644", Buffer.from(content));
   const candidate = builder.finish({ kind: "committed", revision });
   const run: PolicyRun = {
     repository,
@@ -118,20 +126,21 @@ test("canonical plan and exact task identities reconcile to the full planning re
   assert.ok(Object.isFrozen(outcome.plan.partitions));
 });
 
-test("reviewed fixtures change the work and plan identity without changing the independent expectation", () => {
-  const { run, inputs } = snapshot();
-  const base = buildValidationPlan(run, platform, inputs, planDigest);
-  assert.equal(base.status, "planned");
-  const invocations: InvocationEvidence = {
+function reviewedFile(
+  run: PolicyRun,
+  capability: string,
+  path: string,
+): InvocationEvidence {
+  return {
     platform,
     run,
     registryVersion: 1,
     contracts: [
       {
         id: "fixture",
-        capability: "markdown.lint",
-        scope: { kind: "file", path: "a.md" },
-        sources: ["a.md"],
+        capability,
+        scope: { kind: "file", path },
+        sources: [path],
         contextInputs: [],
         selection: "exact-sources",
         toolDigest: "a".repeat(64),
@@ -156,6 +165,13 @@ test("reviewed fixtures change the work and plan identity without changing the i
       },
     ],
   };
+}
+
+test("reviewed fixtures change the work and plan identity without changing the independent expectation", () => {
+  const { run, inputs } = snapshot();
+  const base = buildValidationPlan(run, platform, inputs, planDigest);
+  assert.equal(base.status, "planned");
+  const invocations = reviewedFile(run, "markdown.lint", "a.md");
   const plan = buildValidationPlan(
     run,
     platform,
@@ -223,6 +239,151 @@ test("reviewed fixtures change the work and plan identity without changing the i
   assert.equal(denied?.invocation.readiness, "not-authorised");
   assert.equal(denied.requirement, "required");
   assert.deepEqual(fallback.scanner, plan.scanner);
+});
+
+function formatterComparison() {
+  const files = {
+    ".github/ci-workflows.yml": `version: 1
+defaults:
+  python.format: {requirement: required, adoption: changed, exclusions: [legacy.py]}
+  markdown.lint: {requirement: required}
+  shell.format: {requirement: advisory, adoption: changed}
+`,
+    "sample.py": "x = 1\n",
+    "legacy.py": "x=1\n",
+    "readme.md": "# Title\n",
+    "script.sh": "#!/bin/bash\n",
+  };
+  const base = snapshot("4", files);
+  const head = snapshot("5", files);
+  const baseline = buildValidationPlan(
+    base.run,
+    platform,
+    base.inputs,
+    planDigest,
+  );
+  assert.equal(baseline.status, "planned");
+  const run = { ...head.run, invocation: "test/2" };
+  const inputs = {
+    ...head.inputs,
+    trusted: base.inputs.trusted,
+    provenance: { ...base.provenance, run },
+    impact: {
+      ...head.inputs.impact,
+      baselines: [baseline.plan.impact.context],
+      history: [base.inputs.impact.discovery],
+      selection: {
+        kind: "compared",
+        tested: head.provenance.revision,
+        comparisons: [
+          {
+            purpose: "previous",
+            before: base.provenance.revision,
+            after: head.provenance.revision,
+            changes: [],
+          },
+        ],
+      } as const,
+    },
+  };
+  return { run, inputs };
+}
+
+test("an empty comparison omits execution and independently accounts for required capability support", () => {
+  const { run, inputs } = formatterComparison();
+  const outcome = buildValidationPlan(run, platform, inputs, planDigest);
+  assert.equal(outcome.status, "planned");
+  const { plan } = outcome;
+  assert.deepEqual(plan.impact.changedPaths, []);
+  assert.deepEqual(plan.tasks, []);
+  assert.deepEqual(
+    plan.coverage.unavailableSupport.map(({ partition, invocation }) => {
+      const p = plan.partitions[partition];
+      return [p?.capability, p?.disposition, p?.sources, invocation.reasons];
+    }),
+    [
+      [
+        "markdown.lint",
+        "unaffected",
+        ["readme.md"],
+        ["no-reviewed-invocation"],
+      ],
+      [
+        "python.format",
+        "adoption-unchanged",
+        ["sample.py"],
+        ["no-reviewed-invocation"],
+      ],
+    ],
+  );
+  assert.ok(
+    plan.partitions.some(
+      (p) =>
+        p.sources.includes("legacy.py") &&
+        p.disposition === "excluded" &&
+        !p.requiresSupport,
+    ),
+  );
+  assert.ok(
+    plan.partitions.some(
+      (p) =>
+        p.capability === "shell.format" &&
+        p.settings.requirement === "advisory" &&
+        !p.requiresSupport,
+    ),
+  );
+  assert.equal(outcome.scanner.requirement, "required");
+});
+
+test("reviewed changed-only formatting needs no task for a verified empty change set", () => {
+  const { run, inputs } = formatterComparison();
+  const invocations = reviewedFile(run, "python.format", "sample.py");
+  const supported = buildValidationPlan(
+    run,
+    platform,
+    { ...inputs, invocations },
+    planDigest,
+  );
+  assert.equal(supported.status, "planned");
+  const isFormat = (row: { partition: number }) =>
+    supported.plan.partitions[row.partition]?.capability === "python.format";
+  assert.ok(!supported.plan.tasks.some(isFormat));
+  assert.ok(!supported.plan.coverage.unavailableSupport.some(isFormat));
+  assert.ok(
+    supported.plan.partitions.some(
+      (p) =>
+        p.capability === "python.format" &&
+        p.disposition === "adoption-unchanged" &&
+        p.requiresSupport,
+    ),
+  );
+});
+
+test("missing history retains required unavailable formatter scope", () => {
+  const { run, inputs } = formatterComparison();
+  const missing = buildValidationPlan(
+    run,
+    platform,
+    { ...inputs, impact: { ...inputs.impact, history: [] } },
+    planDigest,
+  );
+  assert.equal(missing.status, "planned");
+  assert.equal(missing.plan.impact.changedPaths, null);
+  assert.ok(
+    missing.plan.partitions.some(
+      (p) =>
+        p.capability === "python.format" &&
+        p.settings.requirement === "required" &&
+        p.disposition === "adoption-unavailable",
+    ),
+  );
+  assert.ok(
+    !missing.plan.tasks.some(
+      (t) =>
+        missing.plan.partitions[t.partition]?.capability === "python.format",
+    ),
+  );
+  assert.equal(missing.scanner.requirement, "required");
 });
 
 test("failures retain the independent scanner obligation with bounded diagnostics and no expected-work list", async () => {
