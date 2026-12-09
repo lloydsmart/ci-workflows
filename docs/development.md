@@ -39,14 +39,21 @@ Either file can be copied and run with Node 24 alone. Both print `CI Workflows d
 | [CLI adapter](../src/adapters/cli.ts) | Translate command-line arguments and write the result or usage diagnostic. |
 | [Actions adapter](../src/adapters/actions.ts) | Read the action input and translate the result to process output and status. |
 | [Git input adapter](../src/adapters/git.ts) and [GitHub event adapter](../src/adapters/github.ts) | Internal revision selection and snapshot acquisition. Tests combine disposable repositories with synthetic events and exercise the platform-independent [comparison selector](../src/core/comparison.ts) and [snapshot contract](../src/core/snapshot.ts). [Git inputs](architecture/git-inputs.md) · [Repository snapshots](architecture/repository-snapshots.md) |
+| [Discovery engine](../src/core/discovery/index.ts) and [UTF-8 adapter](../src/adapters/discovery.ts) | Internal detectors inspect a single snapshot and resolve evidence-backed relationships. [Scope, limits and measurements](architecture/capability-discovery.md) |
 | [Build script](../scripts/bundle.ts) and [tests](../tests) | Development-only bundling, byte comparison and tests. |
 | [dist](../dist) | Generated JavaScript distributed alongside its corresponding source. |
 
-As the [architecture](architecture/README.md) is implemented, discovery, change-impact analysis, capability modules and their registry belong behind the adapters. Add those source directories with their first implementations. Host-specific tool provisioning and process execution belong in services outside the platform-independent core.
+For a focused check run `node --test "tests/discovery*.test.ts"`. Synthetic fixtures cover bounded reads, overlapping evidence, malformed inputs and workspace membership. Disposable Git repositories exercise committed, staged and working-tree discovery, including partial staging and executable configuration sentinels. The public CLI and action still expose only `about`.
+
+As the [architecture](architecture/README.md) progresses, change-impact analysis, validation modules and their registry belong behind the adapters. Host-specific tool provisioning and process execution belong in services outside the platform-independent core.
 
 ## Dependency and provenance review
 
-The private package uses `AGPL-3.0-only` and has zero runtime npm dependencies. Exact development versions live in [package.json](../package.json). The [lockfile](../package-lock.json) identifies the registry tarball and SHA-512 integrity for each of its 61 package entries, including optional binaries for other platforms. The Linux x64 installation selects eight packages. The following licence findings cover the current lockfile.
+The private package uses `AGPL-3.0-only`. The internal discovery engine uses smol-toml 1.9.1 to parse Python and Cargo manifest tables, arrays, quoted keys and duplicates. The existing development tools provide no TOML parser. The pinned npm package identifies the Squirrel Chat source repository and matches the upstream release version and BSD-3-Clause licence. Its published package has no runtime dependencies or install hooks. The parser operates on supplied text, uses null-prototype tables and provides depth and unsafe-key controls. [Upstream package metadata](https://github.com/squirrelchat/smol-toml/blob/v1.9.1/package.json) · [Parser source](https://github.com/squirrelchat/smol-toml/blob/v1.9.1/src/parse.ts)
+
+BSD-3-Clause permits inclusion with the project's licence. Redistribution must retain the copyright, conditions and disclaimer and observe the non-endorsement clause. The current informational bundles contain only project code. A future bundle including the parser will require the third-party notice and a corresponding distribution review. [Upstream licence](https://github.com/squirrelchat/smol-toml/blob/v1.9.1/LICENSE) · [Distribution decision](adr/0009-compatibility-distribution-licensing.md)
+
+Exact versions live in [package.json](../package.json). The [lockfile](../package-lock.json) records registry tarballs and SHA-512 integrity for 62 packages, including optional platform binaries. The development dependencies have the following licences.
 
 | Development dependency | Purpose and declared licence | Source |
 | --- | --- | --- |
