@@ -1,6 +1,6 @@
 # Module registry and change impact
 
-Phase 2C answers two internal questions. Which validation scopes does discovery support on the candidate snapshot? Which of those scopes could this change affect? The output describes applicability, impact and unresolved coverage. Phase 2D will use this evidence when it determines authority, requiredness and the final plan. [Capability decision](../adr/0005-capability-modules.md) · [Change-impact decision](../adr/0004-change-impact.md)
+Phase 2C answers two internal questions. Which validation scopes does discovery support on the candidate snapshot? Which of those scopes could this change affect? The output describes applicability, impact and unresolved coverage. Phase 2D.1 joins those observations to independently resolved policy. Phase 2D.2 will use both inputs to produce the plan. [Policy hand-off](configuration.md#coverage-evidence-for-phase-2d2) · [Capability decision](../adr/0005-capability-modules.md) · [Change-impact decision](../adr/0004-change-impact.md)
 
 ## Capability declarations and targets
 

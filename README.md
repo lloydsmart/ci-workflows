@@ -6,7 +6,7 @@ The local CLI will use the same engine for working-tree and staged-file validati
 
 ## Development status
 
-Phase 2B.2 merged through PR #4 with capability discovery and project relationships over read-only snapshots. Phase 2C adds ten internal capability declarations and assesses which targets on the tested revision a change could affect. The assessment records the evidence for each selection and gaps in coverage. This work is under owner review. The public CLI and action expose the informational `about` operation. [Git inputs and comparison rules](docs/architecture/git-inputs.md) · [Capability discovery](docs/architecture/capability-discovery.md) · [Module registry and impact](docs/architecture/module-registry-and-impact.md)
+Phase 2C merged through PR #5 with ten internal capability declarations and change-impact assessment. Phase 2D.1 is under owner review. It resolves optional consumer configuration against independently identified policy and preserves coverage gaps for the planner. The public CLI and action expose the informational `about` operation. [Git inputs](docs/architecture/git-inputs.md) · [Discovery](docs/architecture/capability-discovery.md) · [Change impact](docs/architecture/module-registry-and-impact.md) · [Configuration and trusted policy](docs/architecture/configuration.md)
 
 Consumer validation and releases are future work. The first release, v0.1.0, targets one complete path from discovery to results, with Homelab as the first consumer. The v0.2.0 target is coverage of the owner's existing CI across eleven repositories.
 

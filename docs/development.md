@@ -42,6 +42,7 @@ Either file can be copied and run with Node 24 alone. Both print `CI Workflows d
 | [Discovery engine](../src/core/discovery/index.ts) and [UTF-8 adapter](../src/adapters/discovery.ts) | Internal detectors inspect a single snapshot and resolve evidence-backed relationships. [Scope, limits and measurements](architecture/capability-discovery.md) |
 | [Module registry](../src/core/modules) | Internal capability declarations match discovery evidence, group candidate sources and describe the inputs that can affect each scope. [Contracts and examples](architecture/module-registry-and-impact.md) |
 | [Impact adapter](../src/adapters/impact.ts) | Acquire bounded committed evidence for the selected ranges and candidate revision. The shared assessment identifies affected and unaffected targets and carries gaps forward. |
+| [Configuration loader](../src/adapters/policy.ts) and [policy engine](../src/core/policy) | Parse a bounded snapshot file, verify the binding to the selected policy revision, resolve admissible fields and preserve coverage evidence for the planner. [Schema, examples and trust contract](architecture/configuration.md) |
 | [Build script](../scripts/bundle.ts) and [tests](../tests) | Development-only bundling, byte comparison and tests. |
 | [dist](../dist) | Generated JavaScript distributed alongside its corresponding source. |
 
@@ -49,13 +50,17 @@ For a focused discovery check run `node --test "tests/discovery*.test.ts"`. Synt
 
 For a focused Phase 2C check run `node --test tests/modules.test.ts "tests/impact*.test.ts"`. When adding a capability, test its applicability independently and describe the inputs that could invalidate each target. Exercise an edit that should leave unrelated scopes unaffected and one that requires broader coverage. Include the historical side for deletions or changes of ownership. The complete foundation suite and both public entry points use the commands above.
 
+Run `node --test "tests/policy*.test.ts"` for the Phase 2D.1 checks. They load the documented examples, exercise untrusted YAML and partially staged files, compare candidate and trusted fields, and join policy to committed impact evidence in a disposable repository. They simulate an independently authorised input for each run type. Hosted source verification and actual validator behaviour require later integration tests.
+
 ## Dependency and provenance review
 
 The private package uses `AGPL-3.0-only`. The internal discovery engine uses smol-toml 1.9.1 to parse Python and Cargo manifest tables, arrays, quoted keys and duplicates. The existing development tools provide no TOML parser. The pinned npm package identifies the Squirrel Chat source repository and matches the upstream release version and BSD-3-Clause licence. Its published package has no runtime dependencies or install hooks. The parser operates on supplied text, uses null-prototype tables and provides depth and unsafe-key controls. [Upstream package metadata](https://github.com/squirrelchat/smol-toml/blob/v1.9.1/package.json) · [Parser source](https://github.com/squirrelchat/smol-toml/blob/v1.9.1/src/parse.ts)
 
 BSD-3-Clause permits inclusion with the project's licence. Redistribution must retain the copyright, conditions and disclaimer and observe the non-endorsement clause. The current informational bundles contain only project code. Before a distributed entry point reaches discovery, explicitly include smol-toml in the bundle, supply the third-party licence notice and verify source-to-bundle correspondence. [Upstream licence](https://github.com/squirrelchat/smol-toml/blob/v1.9.1/LICENSE) · [Distribution decision](adr/0009-compatibility-distribution-licensing.md)
 
-Exact versions live in [package.json](../package.json). The [lockfile](../package-lock.json) records registry tarballs and SHA-512 integrity for 62 packages, including optional platform binaries. The development dependencies have the following licences.
+The internal configuration loader uses `yaml` 2.9.1 from Eemeli Aro's upstream release. The npm package points to the release source at `1440ecd3d1bff41e4ac399f8f6839e810328bd16` and the lockfile pins its registry tarball and SHA-512 integrity. The published JavaScript has no runtime dependencies, native binary or install hooks. The adapter uses the lexer, parser and composer as a library. Its bounds and diagnostic checks depend on the pinned implementation, including the parser stack and debug switches. Re-test these on upgrade. The ISC licence permits redistribution with the copyright and permission notices. Before distributing an entry point that imports either parser, review the bundled inputs, include the applicable ISC and BSD-3-Clause notices and repeat the byte comparison. [Upstream package](https://github.com/eemeli/yaml/blob/v2.9.1/package.json) · [Parser API](https://eemeli.org/yaml/#parsing-yaml) · [ISC licence](https://github.com/eemeli/yaml/blob/v2.9.1/LICENSE)
+
+Exact versions live in [package.json](../package.json). The [lockfile](../package-lock.json) records registry tarballs and SHA-512 integrity for 63 packages, including optional platform binaries. The development dependencies have the following licences.
 
 | Development dependency | Purpose and declared licence | Source |
 | --- | --- | --- |
