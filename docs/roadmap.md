@@ -1,6 +1,8 @@
 # Implementation and adoption roadmap
 
-Phase 0 established the documentation and ten accepted decisions. Phase 1 provides the [development foundation](development.md). Its build, tests and bootstrap checks have been exercised locally. Hosted CI evidence is pending the first authorised push and run. Consumer capability and adoption milestones remain open. The milestones below define intended outcomes. [Release strategy](adr/0010-release-adoption.md)
+Phase 0 established the documentation and ten accepted decisions. Phase 1 provides the [development foundation](development.md). Hosted bootstrap CI passed for PR #1 at commit `5db8a4d`. The proposed Gitleaks diagnostic correction has separate local verification and awaits a hosted run. [Passing bootstrap run](https://github.com/lloydsmart/ci-workflows/actions/runs/48310939198)
+
+Consumer capability and adoption milestones remain open. The milestones below define intended outcomes. [Release strategy](adr/0010-release-adoption.md)
 
 | Milestone | Evidence of readiness |
 | --- | --- |
