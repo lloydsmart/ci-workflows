@@ -1,0 +1,49 @@
+# Implementation and adoption roadmap
+
+Phase 0 establishes the documentation and accepted decisions. Implementation, testing and adoption belong to subsequent phases. The milestones below define intended outcomes. [Release strategy](adr/0010-release-adoption.md)
+
+| Milestone | Evidence of readiness |
+| --- | --- |
+| v0.1.0 — First complete slice | Deliver discovery, impact analysis, policy, execution and the aggregate for Homelab. Target all ten modules, subject to upstream suitability and security review. Exercise the local CLI and a separate GitHub consumer pinned to a signed release. Preserve existing controls before replacing checks. [Candidate modules](capabilities.md#v010-candidates) |
+| v0.2.0 — Estate coverage | Reconcile existing CI obligations across all eleven consumers against the [matrix](coverage.md). Cover the vast majority, ideally all, with verified capability and consumer evidence. Identify any remaining checks and retained repository-specific release orchestration, publishing or deployment. |
+| v0.3.0 onwards — Refinement and expansion | Use adoption evidence to prioritise additional formats, toolchains, safe parallelism and cache improvements. Assess reusable release engineering separately from validation. |
+| v1.0.0 — Stable platform | After proven adoption, publish compatibility guarantees covering the workflow, CLI, configuration, module identities, aggregate check, published schemas and default validation behaviour. |
+
+## Implementation phases
+
+| Phase | Objective | Completion criteria |
+| --- | --- | --- |
+| 0 | Record the architecture and foundational documentation. | Owner review is complete and the documentation reflects the ten accepted ADRs, consumer baseline and adoption plan. |
+| 1 | Establish the TypeScript project and development tooling. | A clean checkout can build and test the strict TypeScript foundation using documented commands and conventional CI. |
+| 2 | Define the core discovery, planning and result contracts. | Tests demonstrate mixed-project discovery, conservative impact analysis, authority-aware planning and rejection of incomplete or mismatched results. |
+| 3 | Provide execution infrastructure and verified tools. | The executor runs permitted tasks, checks tool integrity on acquisition and cache restore, and reports unmet execution requirements. |
+| 4 | Integrate the initial validation modules. | Each first-slice candidate has either a tested module with reviewed scope, invocation and results, or a documented suitability or security gap. |
+| 5 | Integrate the engine with GitHub Actions. | A separate consumer exercises the reusable workflow, independent scanner, job isolation and fail-closed aggregate against the tested revision. |
+| 6 | Release v0.1.0 and adopt it in Homelab. | Homelab uses a full commit SHA from the signed release and meets the local and hosted adoption criteria below for the checks it replaces. |
+| 7 | Deliver comprehensive v0.2.0 coverage and migrate consumers. | The matrix demonstrates parity for the vast majority, ideally all, of existing estate CI. Each migration is independently reversible and records retained work and remaining gaps. |
+
+## Bootstrap and test the platform
+
+Begin with conventional CI that can test the candidate engine independently. Exercise positive and negative cases, including project code without a grant, a missing comparison base and an invalid tested revision. Demonstrate that a missing result, cancelled job or unavailable required check cannot produce a green gate.
+
+Once a signed release exists, pin a previously released workflow to validate this repository alongside tests of the candidate implementation and its distributed bundle. Keep those results distinguishable so a candidate change cannot validate itself solely by redefining its checks.
+
+## Homelab adoption criteria
+
+| Existing control | Evidence needed before replacement |
+| --- | --- |
+| Full-history secret scanning | Exercise a harmless test finding present only in earlier history. Verify that a path-filtered change or insufficient history cannot produce a clean full-history verdict. |
+| Staged and pre-push scanning | Compare local results on partially staged content and on outgoing commits with the existing checks. Preserve both invocation points. |
+| Scanner policy override restrictions | Exercise a candidate change that tries to weaken scanner configuration or exclusions. Show that the trusted restrictions still apply. |
+| Secret-safe diagnostics | Use synthetic test values to verify that findings and failures remain useful without disclosing values in logs, summaries or artefacts. |
+| Verified tool acquisition | Demonstrate provenance and integrity checks for fresh acquisition and cached tools, including rejection of an invalid tool. |
+| Defensive Compose validation | Compare valid, invalid and unsafe configuration inputs. Account for referenced files and environment resolution. Validate without revealing expanded secrets, starting services or reaching live infrastructure. Docker documents separate options for interpolation and environment-file resolution. [Compose configuration reference](https://docs.docker.com/reference/cli/docker/compose/config/) |
+
+## Consumer migration and rollback
+
+1. Inventory the existing checks, triggers, supported targets and security controls. Note which release or deployment operations the repository will retain.
+2. Introduce a pinned release alongside the existing pipeline. Compare results on representative changes, including changes that should fail and changes to shared inputs. Keep existing enforcement in place.
+3. Record parity per capability and consumer revision. Move enforcement for a check only when the replacement preserves the required control. Keep any uncovered work on its existing path.
+4. Keep each migration independently reversible. Retain the prior workflow or revision and its required-check settings so the consumer can restore its previous validation and enforcement without changing other consumers.
+
+Dependabot configuration for consumer version updates stays in the consuming repository. GitHub reads it from the default branch under `.github/dependabot.yml` or `.github/dependabot.yaml`. Platform-managed validator updates follow the platform's manual review policy. [GitHub Dependabot configuration](https://docs.github.com/en/code-security/concepts/supply-chain-security/about-the-dependabot-yml-file) · [Distribution and dependency review](adr/0009-compatibility-distribution-licensing.md)

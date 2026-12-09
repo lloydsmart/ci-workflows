@@ -1,0 +1,50 @@
+# Architecture
+
+The local CLI and reusable workflow will share the same planner, module registry and result evaluator. A run answers three questions in order. What can be validated in this repository? What could this change affect? Which of those checks can run under the effective policy? The gate then accounts for the work the plan required.
+
+## Hosted data flow
+
+```mermaid
+flowchart TD
+    event["Event and tested revision"] --> plan["Discovery and planning"]
+    event --> scan["Independent secret scan"]
+    release["Pinned platform release"] --> plan
+    policy["Trusted consumer policy"] --> plan
+    plan --> static["Static validation"]
+    plan --> project["Isolated, authorised tests and builds"]
+    plan --> gate["Aggregate evaluation"]
+    scan --> gate
+    static --> gate
+    project --> gate
+    status["GitHub execution status"] --> gate
+    gate --> summary["Aggregate check, summary and versioned results"]
+```
+
+The diagram shows job and evidence flow. The release supplies the trusted implementation across all jobs. The scanner uses trusted scanner policy and starts independently of planning and path selection. The plan must still account for the scan. A missing plan, failed scanner or interrupted required task cannot produce a passing aggregate.
+
+| Component | Responsibility and hand-off |
+| --- | --- |
+| Input adapter | The Actions adapter identifies the event, tested revision and comparison inputs. The CLI selects working-tree or index content. Each hands an identified input set to the core. |
+| Inventory and detectors | Read Git paths, metadata and relevant content as data. Independent detectors associate files with capabilities, project roots and workspaces. |
+| Impact analyser | Map changes on both sides of the comparison to each module's declared inputs and dependants. Supply affected scopes or a conservative fallback to the planner. |
+| Policy and planner | Resolve trusted limits and admissible configuration. Identify expected tasks, scope, requirements and reasons for gaps. A discovered build may appear as not authorised. |
+| Registry and execution services | Look up versioned modules, provision verified tools, launch the authorised invocation and collect structured results. The execution service must preserve the task's trust boundary. |
+| Evaluator | Reconcile the plan, task results and host status for the tested revision and platform release. Apply findings policy, then emit the aggregate and a summary of findings and gaps. |
+
+For example, a change to a shared lint configuration can affect two projects even when neither project's source files changed. Their lint tasks belong in the plan. A Makefile in the same change may identify build targets, but running one requires a separate execution contract. [Discovery](../adr/0003-capability-discovery.md) · [Impact analysis](../adr/0004-change-impact.md) · [Authority](../adr/0001-execution-authority.md)
+
+## Trust boundaries
+
+The pinned platform supplies code and tool identities. Trusted consumer policy supplies grants within platform limits. The tested tree supplies candidate data, including proposed policy changes. Project-executing jobs consume only their permitted inputs and cannot set the plan, scanner rules or aggregate verdict. Job results cross back into the evaluator as evidence to validate. The local CLI shares these distinctions and also requires the operator to opt in to project execution. [Security and trust model](../security.md)
+
+## Open implementation questions
+
+| Area | Question to resolve and evidence needed |
+| --- | --- |
+| Trusted policy and caller | Which trusted revision or authority supplies policy for each event and local mode? How can consumers detect replacement of the caller or check producer, including where merge enforcement is unavailable? Verify that a candidate cannot relax a grant or suppress required evidence. [ADR-0001](../adr/0001-execution-authority.md) |
+| Isolation and provisioning | Which controls can enforce each module's filesystem, process and network requirements on each supported runner? How will tool verification, cache trust and project dependency acquisition work across those boundaries? Demonstrate the limits before enabling affected modes. [ADR-0006](../adr/0006-actions-orchestration.md) |
+| Release components and bundles | Exercise a pinned reusable workflow calling its own action via `$/…` from a separate consumer. Verify the exact component revision. Choose the Node.js runtime, bundler and source-to-bundle verification procedure. [ADR-0006](../adr/0006-actions-orchestration.md) · [ADR-0007](../adr/0007-typescript.md) |
+| Inventory and revision identity | Define event-specific revision selection, old/new comparison inputs, and identity for staged and working-tree snapshots. Exercise ambiguous project roots, dialects, missing history and invalid tested revisions. [ADR-0003](../adr/0003-capability-discovery.md) · [ADR-0004](../adr/0004-change-impact.md) |
+| Contracts and configuration | Specify module and result schemas, project selectors, merge rules, findings policy and safe native configuration per validator. Verify that parser and validator behaviour honours the documented limits. [ADR-0005](../adr/0005-capability-modules.md) · [ADR-0008](../adr/0008-configuration.md) |
+| Aggregate evidence | Choose the public check name, task and plan identities, evidence transport and binding to producing jobs and attempts. Demonstrate rejection of forged, absent and stale evidence. Partial reruns require separate proof. [ADR-0002](../adr/0002-aggregate-result.md) |
+| Adoption and release | Verify upstream suitability, specialist toolchain and target contracts, signing and distribution checks, and parity with each consumer's existing controls. Track gaps against releases in the [coverage matrix](../coverage.md). |
