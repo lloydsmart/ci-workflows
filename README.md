@@ -6,7 +6,9 @@ The local CLI will use the same engine for working-tree and staged-file validati
 
 ## Development status
 
-Phase 2D.2 merged through PR #7. Its planner identifies tasks, authority and coverage for a committed, staged or working-tree snapshot. Phase 2E awaits owner review. The internal evaluator reconciles that plan with task reports, independent host observations and the repository secret scan. Tests use synthetic execution evidence. All ten production modules remain declarations, and both distributed entry points expose only the informational `about` operation. [Aggregate results](docs/architecture/aggregate-results.md) · [Validation planning](docs/architecture/validation-planning.md)
+Phase 2 is complete. Phase 2E merged through PR #8. The internal evaluator reconciles the selected plan with task reports, independent host observations and the repository secret scan. Tests use synthetic execution evidence. [Aggregate results](docs/architecture/aggregate-results.md) · [Validation planning](docs/architecture/validation-planning.md)
+
+Phase 3A awaits owner review. The internal Linux x64 process runner launches an explicit executable and argument vector, bounds runtime and output, and reports native completion and cleanup. All ten production modules remain declarations. The CLI and action expose only the informational `about` operation. [Process execution](docs/architecture/process-execution.md)
 
 Consumer validation and releases are future work. The first release, v0.1.0, targets one complete path from discovery to results, with Homelab as the first consumer. The v0.2.0 target is coverage of the owner's existing CI across eleven repositories.
 
