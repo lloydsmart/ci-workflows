@@ -13,6 +13,15 @@ export type ConfigurationInput = { readonly identity: SnapshotIdentity } & (
   | { readonly status: "absent" }
 );
 
+// Record successful in-process captures without accepting a caller-supplied
+// claim of absence. The snapshot already identifies each regular file's bytes.
+const capturedDigests = new WeakMap<ConfigurationInput, string | null>();
+export function configurationDigest(input: ConfigurationInput): string | null {
+  const digest = capturedDigests.get(input);
+  if (digest === undefined) throw new Error("Missing configuration capture");
+  return digest;
+}
+
 export function loadSnapshotConfiguration(
   snapshot: RepositorySnapshot,
   parse: (bytes: Uint8Array) => ParsedConfiguration,
@@ -25,7 +34,11 @@ export function loadSnapshotConfiguration(
   const file = snapshot.entries.find(
     (entry) => entry.path === configurationPath,
   );
-  if (!file) return { identity, status: "absent" };
+  if (!file) {
+    const absent = Object.freeze({ identity, status: "absent" } as const);
+    capturedDigests.set(absent, null);
+    return absent;
+  }
   if (file.type !== "file")
     return { identity, status: "invalid", reason: "non-regular-file" };
   if (file.size > maximumConfigurationBytes)
@@ -45,5 +58,7 @@ export function loadSnapshotConfiguration(
       status: "unavailable",
       reason: "content-length-mismatch",
     };
-  return { identity, ...parse(bytes) };
+  const result = Object.freeze({ identity, ...parse(bytes) });
+  if (result.status === "loaded") capturedDigests.set(result, file.digest);
+  return result;
 }

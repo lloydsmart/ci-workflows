@@ -1,3 +1,4 @@
+import { freezeEvidence } from "../immutable.ts";
 import type { RepositorySnapshot } from "../snapshot.ts";
 import { conventions, fileRole } from "./conventions.ts";
 import { manifest } from "./manifests.ts";
@@ -14,6 +15,15 @@ export const detectors: readonly Detector<ManifestEvidence | undefined>[] =
   Object.freeze([conventions, scriptHeader, manifest, fileRole]);
 
 const inspectionCeiling = 2 * 1024 * 1024;
+// Keep only bounded inventory metadata with the internal discovery product.
+// This lets planning cross-check complete leaf deltas without retaining a
+// snapshot's content reader or reacquiring files.
+const inventories = new WeakMap<Discovery, RepositorySnapshot["entries"]>();
+export function discoveryInventory(discovery: Discovery) {
+  const entries = inventories.get(discovery);
+  if (!entries) throw new Error("Discovery has no matching captured inventory");
+  return entries;
+}
 export function discover(
   snapshot: RepositorySnapshot,
   decodeUtf8: (bytes: Uint8Array) => string,
@@ -98,10 +108,28 @@ export function discover(
     manifests,
     snapshot.entries,
   );
-  return {
-    identity: snapshot.identity,
+  const result = {
+    identity:
+      snapshot.identity.kind === "committed"
+        ? {
+            kind: snapshot.identity.kind,
+            revision: { ...snapshot.identity.revision },
+          }
+        : { ...snapshot.identity },
     files: [...files.values()],
     inspectedBytes,
     ...relationships,
   };
+  freezeEvidence(result);
+  // Builder-produced entries are frozen and contain only scalar fields.
+  // Copy mutable fixture/adapter metadata without retaining its source.
+  inventories.set(
+    result,
+    Object.freeze(
+      snapshot.entries.map((entry) =>
+        Object.isFrozen(entry) ? entry : Object.freeze({ ...entry }),
+      ),
+    ),
+  );
+  return result;
 }

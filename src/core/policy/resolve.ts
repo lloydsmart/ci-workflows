@@ -1,3 +1,4 @@
+import { freezeEvidence } from "../immutable.ts";
 import { moduleRegistry } from "../modules/registry.ts";
 import {
   type CapabilitySettings,
@@ -89,6 +90,15 @@ export interface EffectivePolicy {
   readonly overrides: readonly PolicyOverride[];
   readonly localProjectCode: readonly Grant[];
   readonly enforcement: "reviewed-validator-contract-unavailable";
+}
+
+const resolvedPolicies = new WeakSet<EffectivePolicy>();
+
+// Only the resolver's immutable products can establish policy equivalence.
+// A receipt from another process needs independent verification.
+export function assertResolvedPolicy(policy: EffectivePolicy) {
+  if (!resolvedPolicies.has(policy))
+    throw new Error("Unchecked effective policy");
 }
 
 function projectAt(
@@ -357,7 +367,7 @@ export function resolvePolicy(
   const localProjectCode = inputs.trusted.grants.filter((grant) =>
     optedIn.has(grantKey(grant)),
   );
-  return {
+  const policy: EffectivePolicy = {
     run: inputs.run,
     provenance: inputs.provenance,
     trustedStatus: inputs.trustedStatus,
@@ -374,6 +384,9 @@ export function resolvePolicy(
     localProjectCode,
     enforcement: "reviewed-validator-contract-unavailable",
   };
+  freezeEvidence(policy);
+  resolvedPolicies.add(policy);
+  return policy;
 }
 
 // Select a directory region. File callers pass the source's parent so a

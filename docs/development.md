@@ -43,6 +43,7 @@ Either file can be copied and run with Node 24 alone. Both print `CI Workflows d
 | [Module registry](../src/core/modules) | Internal capability declarations match discovery evidence, group candidate sources and describe the inputs that can affect each scope. [Contracts and examples](architecture/module-registry-and-impact.md) |
 | [Impact adapter](../src/adapters/impact.ts) | Acquire bounded committed evidence for the selected ranges and candidate revision. The shared assessment identifies affected and unaffected targets and carries gaps forward. |
 | [Configuration loader](../src/adapters/policy.ts) and [policy engine](../src/core/policy) | Parse a bounded snapshot file, verify the binding to the selected policy revision, resolve admissible fields and preserve coverage evidence for the planner. [Schema, examples and trust contract](architecture/configuration.md) |
+| [Internal planner](../src/core/planning/index.ts) and [acquisition adapter](../src/adapters/planning.ts) | Compose identified discovery and policy, assess expected tasks, and issue the versioned planning hand-off. The production adapter supplies the empty reviewed catalogue. [Planning contract](architecture/validation-planning.md) |
 | [Build script](../scripts/bundle.ts) and [tests](../tests) | Development-only bundling, byte comparison and tests. |
 | [dist](../dist) | Generated JavaScript distributed alongside its corresponding source. |
 
@@ -51,6 +52,8 @@ For a focused discovery check run `node --test "tests/discovery*.test.ts"`. Synt
 For a focused Phase 2C check run `node --test tests/modules.test.ts "tests/impact*.test.ts"`. When adding a capability, test its applicability independently and describe the inputs that could invalidate each target. Exercise an edit that should leave unrelated scopes unaffected and one that requires broader coverage. Include the historical side for deletions or changes of ownership. The complete foundation suite and both public entry points use the commands above.
 
 Run `node --test "tests/policy*.test.ts"` for the Phase 2D.1 checks. They load the documented examples, exercise untrusted YAML and partially staged files, compare candidate and trusted fields, and join policy to committed impact evidence in a disposable repository. They simulate an independently authorised input for each run type. Hosted source verification and actual validator behaviour require later integration tests.
+
+Run `node --test "tests/planning*.test.ts"` for the Phase 2D.2 checks. The integration fixture builds actual Git objects, selects a hosted comparison and captures a partially staged checkout. Unit fixtures exercise reviewed invocations, grants, missing controls, policy-sensitive impact, canonical identities and planning failures. Positive readiness examples use synthetic controls. Both distributed entry points still run only `about`.
 
 ## Dependency and provenance review
 

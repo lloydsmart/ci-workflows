@@ -17,6 +17,8 @@ The owner establishes standing grants outside the control of the candidate chang
 
 The internal registry comes from platform code. A candidate manifest or lint configuration may widen the assessed scope. Full fallback carries the same standing grants and missing enforcement conditions as a narrower assessment. A valid proposal for broader grants or weaker enforcement is recorded for review. A local request to execute project code needs a separate opt-in bound to the invocation, snapshot and exact tuple. Unconditional scanning must proceed independently even when policy resolution fails. [Grant boundaries and effective policy](architecture/configuration.md) · [Module registry and impact](architecture/module-registry-and-impact.md)
 
+The Phase 2D.2 planner takes reviewed contracts and run-bound control evidence from the platform. The repository adapter supplies an empty catalogue. Tests supply synthetic contracts to exercise exact project, source, resource and opt-in checks. A missing contract, unavailable control or unresolved boundary leaves required work outstanding. The gate must obtain its scanner expectation independently of the planner. A digest binds a record to its contents. Host integration must still authenticate the producer. [Authority assessment and scanner hand-off](architecture/validation-planning.md)
+
 ## What crosses each boundary?
 
 | Boundary | Required behaviour |

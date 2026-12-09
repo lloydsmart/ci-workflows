@@ -43,11 +43,16 @@ export async function selectComparison(
     };
   }
   const tested = { ...checkout, repository: input.repository };
-
+  let parentsEvidence: {
+    pullRequestParents?: { base: ObjectId; head: ObjectId };
+  } = {};
   if (comparison.kind === "integration") {
     const parents = await reader.parents(tested.commit);
+    const [base, head] = parents;
     if (
       parents.length !== 2 ||
+      !base ||
+      !head ||
       (comparison.base !== undefined && parents[0] !== comparison.base) ||
       (comparison.head !== undefined && parents[1] !== comparison.head)
     ) {
@@ -56,6 +61,7 @@ export async function selectComparison(
         reason: "The tested commit does not have the expected merge parents.",
       };
     }
+    parentsEvidence = { pullRequestParents: { base, head } };
   }
 
   try {
@@ -90,6 +96,7 @@ export async function selectComparison(
           return {
             kind: "fallback",
             tested,
+            ...parentsEvidence,
             reason: "invalid-comparison-input",
           };
         }
@@ -101,6 +108,7 @@ export async function selectComparison(
           return {
             kind: "fallback",
             tested,
+            ...parentsEvidence,
             reason:
               ancestor === undefined ? "no-merge-base" : "ambiguous-merge-base",
           };
@@ -109,6 +117,7 @@ export async function selectComparison(
         return {
           kind: "compared",
           tested,
+          ...parentsEvidence,
           comparisons: [
             await evidence(reader, "proposal", fork, head),
             await evidence(reader, "from-base", base, checkout),
@@ -119,7 +128,12 @@ export async function selectComparison(
     }
   } catch (error) {
     if (error instanceof HistoryUnavailable) {
-      return { kind: "fallback", tested, reason: "history-unavailable" };
+      return {
+        kind: "fallback",
+        tested,
+        ...parentsEvidence,
+        reason: "history-unavailable",
+      };
     }
     throw error;
   }

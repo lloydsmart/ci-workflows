@@ -11,7 +11,12 @@ export type SnapshotIdentity =
   | Extract<SnapshotSource, { kind: "committed" }>
   | { readonly kind: "staged" | "working-tree"; readonly digest: string };
 
-export type InventoryEntry = { readonly path: string } & (
+// Committed captures can preserve the Git object ID in addition to the
+// content fingerprint shared by staged and working-tree comparisons.
+export type InventoryEntry = {
+  readonly path: string;
+  readonly oid?: ObjectId;
+} & (
   | ({
       readonly digest: string;
       readonly size: number;

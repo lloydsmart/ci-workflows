@@ -141,7 +141,15 @@ export function samePolicyRun(a: unknown, b: PolicyRun): boolean {
   );
 }
 
-function checkProvenance(run: PolicyRun, evidence: unknown): PolicyProvenance {
+export function identifyPolicyRun(value: unknown): PolicyRun {
+  if (!validRun(value)) throw new Error("Invalid policy run identity");
+  return copyRun(value);
+}
+
+export function checkProvenance(
+  run: PolicyRun,
+  evidence: unknown,
+): PolicyProvenance {
   if (!record(evidence)) throw new Error("Missing trusted policy provenance");
   const source =
     run.candidate.kind === "committed" ? "host-authority" : "operator-pin";
@@ -208,8 +216,7 @@ export function verifyPolicyInputs(
     readonly trusted?: ConfigurationInput;
   },
 ): VerifiedPolicyInputs {
-  if (!validRun(context)) throw new Error("Invalid policy run identity");
-  const run = copyRun(context);
+  const run = identifyPolicyRun(context);
   const provenance = checkProvenance(run, evidence);
   const candidate = checkedConfiguration(
     "Candidate",

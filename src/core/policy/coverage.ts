@@ -1,5 +1,6 @@
 import { directory } from "../discovery/model.ts";
 import type { ImpactAssessment } from "../impact.ts";
+import type { Target } from "../modules/model.ts";
 import {
   type EffectivePolicy,
   type EffectiveScope,
@@ -8,7 +9,7 @@ import {
 import { withinProject } from "./schema.ts";
 import { sameSnapshot } from "./trust.ts";
 
-function compatibleComparison(
+export function compatibleComparison(
   event: EffectivePolicy["run"]["event"],
   impact: ImpactAssessment,
 ) {
@@ -44,12 +45,29 @@ export function policyCoverage(
     !compatibleComparison(policy.run.event, impact)
   )
     throw new Error("Policy and impact identify different inputs");
+  return { policy, impact, ...observePolicyCoverage(policy, impact.targets) };
+}
 
-  const requiredScopes = new Map<string, Map<string | null, boolean>>();
+// A matching but completely excluded target remains visible as discovery
+// evidence. It cannot discharge a separate explicit coverage requirement.
+export function observePolicyCoverage(
+  policy: EffectivePolicy,
+  targets: readonly { readonly target: Target }[],
+) {
+  interface Match {
+    observed: boolean;
+    required: boolean;
+    included: boolean;
+  }
+  const requiredScopes = new Map<string, Map<string | null, Match>>();
   for (const { capability, source } of policy.requirements) {
     const roots =
-      requiredScopes.get(capability) ?? new Map<string | null, boolean>();
-    roots.set(source.root, false);
+      requiredScopes.get(capability) ?? new Map<string | null, Match>();
+    roots.set(source.root, {
+      observed: false,
+      required: false,
+      included: false,
+    });
     requiredScopes.set(capability, roots);
   }
   const observedHints = new Map<string, Map<string, boolean>>();
@@ -60,11 +78,12 @@ export function policyCoverage(
     observedHints.set(value.capability, paths);
   }
   const scopesByDirectory = new Map<string, EffectiveScope>();
-  for (const { target } of impact.targets) {
+  for (const { target } of targets) {
     const roots = requiredScopes.get(target.module);
     const paths = observedHints.get(target.module);
     if (!roots && !paths) continue;
-    if (target.unconditional && roots?.has(null)) roots.set(null, true);
+    if (target.unconditional && roots?.has(null))
+      roots.set(null, { observed: true, required: true, included: true });
     for (const { path } of target.sources) {
       if (paths?.has(path)) paths.set(path, true);
       if (!roots) continue;
@@ -74,26 +93,35 @@ export function policyCoverage(
         scope = policyScopeForDirectory(policy, dir);
         scopesByDirectory.set(dir, scope);
       }
-      if (
-        scope.capabilities.find((c) => c.capability === target.module)
-          ?.requirement.value !== "required"
-      )
-        continue;
-      for (const root of roots.keys())
-        if (root === null || withinProject(dir, root)) roots.set(root, true);
+      const settings = scope.capabilities.find(
+        (c) => c.capability === target.module,
+      );
+      if (!settings) throw new Error("Missing capability policy for target");
+      const required = settings.requirement.value === "required";
+      const included = required && !settings.exclusions.value.includes(path);
+      for (const [root, match] of roots) {
+        if (root !== null && !withinProject(dir, root)) continue;
+        match.observed = true;
+        match.required ||= required;
+        match.included ||= included;
+      }
     }
   }
   return {
-    policy,
-    impact,
-    requirements: policy.requirements.map((declaration) => ({
-      ...declaration,
-      evidence: requiredScopes
+    requirements: policy.requirements.map((declaration) => {
+      const match = requiredScopes
         .get(declaration.capability)
-        ?.get(declaration.source.root)
-        ? ("candidate-target-present" as const)
-        : ("no-candidate-target" as const),
-    })),
+        ?.get(declaration.source.root);
+      return {
+        ...declaration,
+        evidence: match?.required
+          ? ("candidate-target-present" as const)
+          : match?.observed
+            ? ("advisory-targets-only" as const)
+            : ("no-candidate-target" as const),
+        included: match?.included === true,
+      };
+    }),
     hints: policy.hints.map((hint) => ({
       ...hint,
       evidence: observedHints.get(hint.value.capability)?.get(hint.value.path)
