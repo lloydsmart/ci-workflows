@@ -38,6 +38,7 @@ Either file can be copied and run with Node 24 alone. Both print `CI Workflows d
 | [src/core](../src/core/foundation.ts) | Platform-independent TypeScript shared by both adapters. Its own strict compiler check has only the ECMAScript standard library and no ambient Node or browser types. |
 | [CLI adapter](../src/adapters/cli.ts) | Translate command-line arguments and write the result or usage diagnostic. |
 | [Actions adapter](../src/adapters/actions.ts) | Read the action input and translate the result to process output and status. |
+| [Git input adapter](../src/adapters/git.ts) and [GitHub event adapter](../src/adapters/github.ts) | Internal Phase 2A inputs. Tests combine disposable repositories with synthetic events and exercise the platform-independent [comparison selector](../src/core/comparison.ts). [Input contract](architecture/git-inputs.md) |
 | [Build script](../scripts/bundle.ts) and [tests](../tests) | Development-only bundling, byte comparison and tests. |
 | [dist](../dist) | Generated JavaScript distributed alongside its corresponding source. |
 

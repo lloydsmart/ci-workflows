@@ -1,6 +1,6 @@
 # Implementation and adoption roadmap
 
-Phase 0 established the documentation and ten accepted decisions. Phase 1 provides the [development foundation](development.md). Hosted bootstrap CI passed for PR #1 at commit `5db8a4d`. The proposed Gitleaks diagnostic correction has separate local verification and awaits a hosted run. [Passing bootstrap run](https://github.com/lloydsmart/ci-workflows/actions/runs/48310939198)
+Phase 0 established the documentation and ten accepted decisions. Phase 1 merged at `3319ce8572928d27ae581e0c7415327efe92e276` with passing bootstrap CI. Phase 2A covers immutable Git input acquisition and comparison evidence. Its implementation awaits owner review. Phase 2B will address index and working-tree snapshots. [Development foundation](development.md) · [Git input model](architecture/git-inputs.md)
 
 Consumer capability and adoption milestones remain open. The milestones below define intended outcomes. [Release strategy](adr/0010-release-adoption.md)
 
