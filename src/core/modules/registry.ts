@@ -5,7 +5,6 @@ import {
 } from "../discovery/model.ts";
 import type {
   Capability,
-  Dependency,
   ExecutionRequirements,
   Registry,
   Scope,
@@ -46,40 +45,27 @@ function native(tool: Tool, unresolvedReferences = false): DependencyRule {
       : [];
 }
 
-function inputs(
-  files: RegExp,
-  kind: Dependency["kind"],
-  unresolvedReferences = false,
-): DependencyRule {
+function directoryConfig(files: RegExp): DependencyRule {
   return (file) =>
     files.test(file.path)
-      ? [{ kind, root: directory(file.path), unresolvedReferences }]
+      ? [{ kind: "native-config", root: directory(file.path) }]
       : [];
 }
 
 const ruffConfig = native("ruff", true);
-const pythonManifest = inputs(
+const pythonManifest = directoryConfig(
   /(?:^|\/)(?:pyproject\.toml|setup\.cfg)$/,
-  "native-config",
 );
-const pythonDependency = inputs(
-  /(?:^|\/)(?:requirements|constraints)(?:[-.][^/]*)?\.txt$/,
-  "dependency",
-  true,
-);
-const pythonLock = inputs(
-  /(?:^|\/)(?:Pipfile(?:\.lock)?|poetry\.lock|pdm\.lock|uv\.lock)$/,
-  "dependency",
-);
-function pythonInputs(file: FileDiscovery) {
+const requirements = /(?:^|\/)(?:requirements|constraints)(?:[-.][^/]*)?\.txt$/;
+const locks = /(?:^|\/)(?:Pipfile(?:\.lock)?|poetry\.lock|pdm\.lock|uv\.lock)$/;
+const pythonInputs: DependencyRule = (file) => {
   // A tool-only or malformed pyproject can still be shared configuration.
-  return [
-    ...ruffConfig(file),
-    ...pythonManifest(file),
-    ...pythonDependency(file),
-    ...pythonLock(file),
-  ];
-}
+  const links = [...ruffConfig(file), ...pythonManifest(file)];
+  const unresolvedReferences = requirements.test(file.path);
+  if (unresolvedReferences || locks.test(file.path))
+    links.push({ kind: "dependency", project: "python", unresolvedReferences });
+  return links;
+};
 function shellConcerns(file: FileDiscovery): readonly "unverified-dialect"[] {
   return file.findings.some(
     (f) => f.kind === "dialect" && f.value !== "sh" && f.value !== "bash",
@@ -225,7 +211,7 @@ export const moduleRegistry = createRegistry(1, [
     "shfmt",
     "native",
     shell,
-    inputs(/(?:^|\/)\.editorconfig$/, "native-config"),
+    directoryConfig(/(?:^|\/)\.editorconfig$/),
     shellConcerns,
   ),
 ]);

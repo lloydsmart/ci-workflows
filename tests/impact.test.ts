@@ -521,3 +521,119 @@ test("missing historical classification on an unchanged file prevents an unaffec
     report.tested.commit,
   );
 });
+
+test("nested requirements and constraints select enclosing consumers on either side of the change", () => {
+  for (const name of ["requirements.txt", "constraints-prod.txt"]) {
+    const path = `alpha/requirements/${name}`;
+    const base = {
+      ...mixed,
+      "alpha/pyproject.toml":
+        project +
+        `[tool.setuptools.dynamic]\ndependencies = {file = ["requirements/${name}"]}\n`,
+      // Keep the directory on both sides and provide a possible target within
+      // it. Neither directory churn nor an input-without-target gap is needed.
+      "alpha/requirements/helper.py": "pass",
+    };
+    const present = { ...base, [path]: "-r ../../docs/main.md" };
+    for (const [before, after, side] of [
+      [base, present, "after"],
+      [present, { ...present, [path]: "demo==1" }, "before"],
+      [present, base, "before"],
+    ] as const) {
+      const report = diff(before, after);
+      for (const module of ["python.lint", "python.format"]) {
+        const { status, reason } = target(report, module, "alpha");
+        assert.equal(status, "affected");
+        assert.ok(reason.code === "dependency");
+        assert.equal(reason.path, path);
+        assert.equal(reason.side, side);
+        assert.ok(
+          report.unresolved.some((group) =>
+            group.gaps.some(
+              (gap) =>
+                gap.code === "unresolved-dependency-owner" &&
+                gap.module === module &&
+                gap.path === path,
+            ),
+          ),
+        );
+      }
+      assert.equal(target(report, "shell.lint", "check").status, "unaffected");
+    }
+    const indirect = diff(present, { ...present, "docs/main.md": "changed" });
+    for (const module of ["python.lint", "python.format"]) {
+      const reason = target(indirect, module, "alpha").reason;
+      assert.ok(
+        reason.code === "uncertain-input" &&
+          reason.issue === "unresolved-references",
+      );
+      assert.equal(reason.evidencePath, path);
+      assert.equal(reason.root, "");
+    }
+  }
+});
+
+test("dependency ownership bounds Python impact only where project evidence supports it", () => {
+  for (const name of [
+    "constraints.txt",
+    "requirements-dev.txt",
+    "uv.lock",
+    "Pipfile.lock",
+    "poetry.lock",
+    "pdm.lock",
+  ]) {
+    for (const [root, siblingAffected] of [
+      ["alpha", false],
+      ["shared/pins", true],
+    ] as const) {
+      const path = `${root}/${name}`;
+      const before = { ...mixed, [path]: "old" };
+      const report = diff(before, { ...before, [path]: "new" });
+      for (const module of ["python.lint", "python.format"]) {
+        assert.equal(target(report, module, "alpha").status, "affected");
+        assert.equal(
+          target(report, module, "alphabet").status,
+          siblingAffected ? "affected" : "unaffected",
+        );
+      }
+      assert.equal(
+        target(report, "markdown.lint", "docs/main.md").status,
+        "unaffected",
+      );
+    }
+  }
+});
+
+test("a lock beside a nested project reaches both enclosing project roots", () => {
+  const files = {
+    ...mixed,
+    "alpha/nested/pyproject.toml": project,
+    "alpha/nested/src/inner.py": "pass",
+    "alpha/nested/uv.lock": "old",
+  };
+  const report = diff(files, { ...files, "alpha/nested/uv.lock": "new" });
+  for (const module of ["python.lint", "python.format"]) {
+    assert.equal(target(report, module, "alpha/nested").status, "affected");
+    assert.equal(target(report, module, "alpha").status, "affected");
+    assert.equal(target(report, module, "alphabet").status, "unaffected");
+  }
+});
+
+test("an unused directory-local native configuration retains its coverage gap", () => {
+  const files = { ...mixed, "elsewhere/.editorconfig": "root=true" };
+  const report = diff(files, {
+    ...files,
+    "elsewhere/.editorconfig": "root=false",
+  });
+  assert.deepEqual(selected(report), [["secrets.scan", ""]]);
+  assert.ok(
+    report.unresolved.some((group) =>
+      group.gaps.some(
+        (gap) =>
+          gap.path === "elsewhere/.editorconfig" &&
+          gap.module === "shell.format" &&
+          gap.code === "input-without-target",
+      ),
+    ),
+  );
+});

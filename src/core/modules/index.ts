@@ -1,7 +1,9 @@
 import {
+  ancestors,
   type Discovery,
   directory,
   type FileDiscovery,
+  type ProjectRef,
 } from "../discovery/model.ts";
 import type {
   Capability,
@@ -115,6 +117,12 @@ export function projectTargets(
   const dependencies = new Map<string, Dependency>();
   const gaps = new Map<string, Gap>();
   const inputs = new Set<string>();
+  const projectInputs: {
+    path: string;
+    module: string;
+    ecosystem: ProjectRef["ecosystem"];
+    references: boolean;
+  }[] = [];
   const sources = new Map<string, string[]>();
   function addGap(
     path: string,
@@ -231,6 +239,16 @@ export function projectTargets(
     let hasTarget = false;
     for (const module of registry.modules) {
       for (const link of module.dependencies(file)) {
+        if ("project" in link) {
+          inputs.add(file.path);
+          projectInputs.push({
+            path: file.path,
+            module: module.id,
+            ecosystem: link.project,
+            references: !!link.unresolvedReferences,
+          });
+          continue;
+        }
         depend(file.path, link.kind, link.root, module.id);
         if (link.unresolvedReferences)
           addGap(file.path, "unresolved-references", module.id, {
@@ -265,6 +283,28 @@ export function projectTargets(
     if (uncovered.size) addGap(file.path, "unsupported-capability");
     else if (!hasTarget && !inputs.has(file.path))
       addGap(file.path, "unknown-input");
+  }
+  // A project target is backed by discovery's source-to-project relationship.
+  // A source somewhere below an input directory alone cannot prove ownership.
+  const projectsAt = Map.groupBy(discovery.projects, (project) => project.root);
+  for (const input of projectInputs) {
+    const local = directory(input.path);
+    const hasLocalTarget = targets.has(
+      JSON.stringify([input.module, "project", local]),
+    );
+    const hasProject = (root: string) =>
+      projectsAt.get(root)?.some((p) => p.ecosystem === input.ecosystem);
+    let root = "";
+    if (hasLocalTarget && hasProject(local)) {
+      // Nested project roots can both consume the input.
+      for (const ancestor of ancestors(input.path))
+        if (hasProject(ancestor)) root = ancestor;
+    } else {
+      addGap(input.path, "unresolved-dependency-owner", input.module);
+    }
+    depend(input.path, "dependency", root, input.module);
+    if (input.references)
+      addGap(input.path, "unresolved-references", input.module, { root });
   }
   // Discovery returns paths in snapshot order. Sort here as well so that
   // independently constructed/internal discovery fixtures can be permuted.

@@ -4,6 +4,7 @@ import type {
   FileDiscovery,
   Finding,
   IssueCode,
+  ProjectRef,
 } from "../discovery/model.ts";
 
 // Internal contracts. A declaration has no executable entry point.
@@ -31,17 +32,16 @@ export interface Capability {
         ) => readonly Finding[];
         readonly scope?: (file: FileDiscovery, discovery: Discovery) => Scope;
       };
-  // A rule returns the directory containing potential dependants of this
-  // input. The empty root conservatively covers every target of the module.
+  // A fixed root bounds potential dependants. Project inputs need the
+  // snapshot's project and target evidence before they can be bounded.
   readonly dependencies: (file: FileDiscovery) => readonly ScopedInput[];
   readonly concerns?: (file: FileDiscovery) => readonly Gap["code"][];
 }
 
-interface ScopedInput {
-  readonly root: string;
-  readonly kind: Dependency["kind"];
-  readonly unresolvedReferences?: boolean;
-}
+type ScopedInput = (
+  | { readonly root: string; readonly kind: Dependency["kind"] }
+  | { readonly project: ProjectRef["ecosystem"]; readonly kind: "dependency" }
+) & { readonly unresolvedReferences?: boolean };
 
 export interface Registry {
   readonly version: number;
@@ -93,6 +93,7 @@ export interface Gap {
     | "unsupported-capability"
     | "ambiguous-ownership"
     | "unresolved-ownership"
+    | "unresolved-dependency-owner"
     | "unverified-dialect"
     | "input-without-target"
     | "unresolved-references"
