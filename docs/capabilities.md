@@ -1,6 +1,6 @@
 # Capability catalogue
 
-This is a planning catalogue for validation modules. Phase 2B.2 implements internal discovery for the initial slice and a bounded Cargo workspace example. Module implementation and consumer verification remain open. [Discovery evidence and limits](architecture/capability-discovery.md) A module identity names a check that can be planned, authorised and reported independently. Tool choices in the first table are candidates pending upstream suitability and security review. [Module contract](adr/0005-capability-modules.md)
+The Phase 2C registry declares the ten capability identities below. Each names a check with its own applicability and impact contract. Even when two capabilities share a candidate tool, they can have different scopes and policy. Upstream suitability, safe invocation, tool provisioning and consumer verification belong to later phases. [Module registry and impact](architecture/module-registry-and-impact.md) · [Module decision](adr/0005-capability-modules.md)
 
 ## v0.1.0 candidates
 

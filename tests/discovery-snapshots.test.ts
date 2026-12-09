@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { discoverSnapshot } from "../src/adapters/discovery.ts";
 import { GitRepository } from "../src/adapters/git.ts";
+import { projectTargets } from "../src/core/modules/index.ts";
 import { makeRepository } from "./repository-fixture.ts";
 
 test("equivalent Git modes discover the same facts and partial staging uses only the selected bytes", async (t) => {
@@ -35,9 +36,11 @@ test("equivalent Git modes discover the same facts and partial staging uses only
   const committed = discoverSnapshot(
     await repo.snapshot({ kind: "committed", revision }),
   );
+  const targets = projectTargets(committed);
   for (const kind of ["staged", "working-tree"] as const) {
     const found = discoverSnapshot(await repo.snapshot({ kind }));
     assert.equal(found.identity.kind, kind);
+    assert.deepEqual(projectTargets(found), targets);
     assert.deepEqual({ ...found, identity: committed.identity }, committed);
   }
   await writeFile(join(root, "check"), `#!/usr/bin/env python3\n${setup}`);
@@ -62,5 +65,13 @@ test("equivalent Git modes discover the same facts and partial staging uses only
     work.files.find((f) => f.path === "alias.py")?.ownership.kind,
     "opaque",
   );
+  const scriptModules = (result: typeof committed) =>
+    projectTargets(result)
+      .targets.filter((target) =>
+        target.sources.some((source) => source.path === "check"),
+      )
+      .map((target) => target.module);
+  assert.deepEqual(scriptModules(staged), ["python.format", "python.lint"]);
+  assert.deepEqual(scriptModules(work), ["shell.format", "shell.lint"]);
   await assert.rejects(stat(sentinel), { code: "ENOENT" });
 });
