@@ -8,7 +8,7 @@ The local CLI will use the same engine for working-tree and staged-file validati
 
 Phase 2 is complete. Phase 2E merged through PR #8. The internal evaluator reconciles the selected plan with task reports, independent host observations and the repository secret scan. Tests use synthetic execution evidence. [Aggregate results](docs/architecture/aggregate-results.md) · [Validation planning](docs/architecture/validation-planning.md)
 
-Phase 3A awaits owner review. The internal Linux x64 process runner launches an explicit executable and argument vector, bounds runtime and output, and reports native completion and cleanup. All ten production modules remain declarations. The CLI and action expose only the informational `about` operation. [Process execution](docs/architecture/process-execution.md)
+Phase 3A awaits owner review. Controlled Linux x64 fixtures exercise bounded execution, output and cleanup. Production execution requires a host backend that safely targets the original invocation through termination. All ten production modules remain declarations. The CLI and action expose only the informational `about` operation. [Process execution](docs/architecture/process-execution.md)
 
 Consumer validation and releases are future work. The first release, v0.1.0, targets one complete path from discovery to results, with Homelab as the first consumer. The v0.2.0 target is coverage of the owner's existing CI across eleven repositories.
 

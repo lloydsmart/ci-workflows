@@ -1,9 +1,26 @@
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const helper = fileURLToPath(import.meta.url);
-const [mode, ...args] = process.argv.slice(2);
+const [stopFile, mode, ...args] = process.argv.slice(2);
+if (stopFile === undefined) throw new Error("Missing fixture stop file");
+
+// Every family member reads the same per-invocation file and signals itself.
+// Read one instruction per turn so an installed TERM handler can run before KILL.
+let nextSignal = 0;
+setInterval(() => {
+  let action: string | undefined;
+  try {
+    action = readFileSync(stopFile, "utf8").split("\n")[nextSignal];
+  } catch {
+    process.exit(98);
+  }
+  if (action === "SIGTERM" || action === "SIGKILL") {
+    nextSignal++;
+    process.kill(process.pid, action);
+  }
+}, 10).unref();
 
 function ready(name: string) {
   writeFileSync(`pid-${name}`, String(process.pid));
@@ -76,11 +93,11 @@ switch (mode) {
     if (depth === 0) {
       process.on("SIGTERM", () => clearTimeout(timer));
     } else {
-      // Let each parent reap its child after the group receives SIGTERM.
+      // Let each parent reap its child after every fixture requests its own TERM.
       process.on("SIGTERM", () => {});
       const child = spawn(
         process.execPath,
-        [helper, "tree", String(depth - 1)],
+        [helper, stopFile, "tree", String(depth - 1)],
         {
           stdio: "inherit",
         },
@@ -91,7 +108,7 @@ switch (mode) {
     break;
   }
   case "leave-pipes": {
-    const child = spawn(process.execPath, [helper, "hold-pipes"], {
+    const child = spawn(process.execPath, [helper, stopFile, "hold-pipes"], {
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
     child.once("message", () => {

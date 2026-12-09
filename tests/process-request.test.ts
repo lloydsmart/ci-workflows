@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { prepareProcess } from "../src/adapters/process-request.ts";
-import { runProcess } from "../src/adapters/process.ts";
+import { createProcessRunner, runProcess } from "../src/adapters/process.ts";
 import {
   processLimits,
   type ProcessOptions,
@@ -97,6 +97,42 @@ test("invalid host options and hidden cancellation do not launch", async () => {
       stderrBytes: 0,
     });
   }
+});
+
+test("production admission requires an identity-safe backend before spawning", async (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64") return t.skip();
+  const spawn = t.mock.method(childProcess, "spawn", () => {
+    throw new Error("Unexpected launch");
+  });
+  const outcome = await runProcess(request);
+  assert.deepEqual(outcome, {
+    code: "termination-unavailable",
+    cleanup: "not-started",
+    exitCode: null,
+    signal: null,
+    stdoutBytes: 0,
+    stderrBytes: 0,
+  });
+  assert.equal(
+    (await runProcess({ ...request, group: {} } as ProcessRequest)).code,
+    "invalid-request",
+  );
+  assert.equal(
+    (await runProcess(request, { launch: () => undefined } as ProcessOptions))
+      .code,
+    "invalid-request",
+  );
+  assert.equal(spawn.mock.callCount(), 0);
+});
+
+test("losing the group control during launch leaves cleanup unconfirmed", async () => {
+  const run = createProcessRunner(() => {
+    throw new Error("private backend detail");
+  });
+  const result = await run(request);
+  assert.equal(result.code, "cleanup-error");
+  assert.equal(result.cleanup, "unconfirmed");
+  assert.doesNotMatch(JSON.stringify(result), /private/);
 });
 
 test("unsupported architecture, permission mode and diagnostic hosts reject before launch", () => {

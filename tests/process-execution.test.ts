@@ -1,21 +1,16 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  readlink,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { runProcess } from "../src/adapters/process.ts";
 import { processLimits, type ProcessRequest } from "../src/core/process.ts";
+import {
+  fixtureGroupControl,
+  runFixtureProcess,
+} from "./fixtures/process-runner.ts";
 
 const helper = fileURLToPath(
   new URL("./fixtures/process-helper.ts", import.meta.url),
@@ -35,25 +30,9 @@ async function fixture(t: TestContext) {
   await Promise.all(
     [cwd, environment.home, environment.temporary].map((path) => mkdir(path)),
   );
-  t.after(async () => {
-    try {
-      // Stop surviving fixtures even if the test detected a teardown regression.
-      for (const file of await readdir(cwd)) {
-        if (!file.startsWith("pid-")) continue;
-        const id = await readFile(join(cwd, file), "utf8");
-        if (!/^[1-9][0-9]*$/u.test(id)) continue;
-        if ((await readlink(`/proc/${id}/cwd`).catch(() => null)) === cwd) {
-          try {
-            process.kill(Number(id), "SIGKILL");
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-          }
-        }
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+  // The synthetic helpers have their own watchdog and exit if the stop file
+  // disappears. A PID read from a fixture file is never a signal target.
+  t.after(() => rm(root, { recursive: true, force: true }));
   function request(
     args: readonly string[],
     overrides: Partial<ProcessRequest> = {},
@@ -76,7 +55,7 @@ async function fixture(t: TestContext) {
 async function capture(request: ProcessRequest) {
   let stdout: Buffer | undefined;
   let stderr: Buffer | undefined;
-  const result = await runProcess(request, {
+  const result = await runFixtureProcess(request, {
     consumeOutput(output) {
       stdout = Buffer.from(output.stdout);
       stderr = Buffer.from(output.stderr);
@@ -108,6 +87,33 @@ async function processState(pid: number) {
     throw error;
   }
 }
+
+test("fixture termination stays bound to its stop file when a group number is reused between probes", async (t) => {
+  const { environment } = await fixture(t);
+  const stopFile = join(environment.temporary, "original-stop");
+  await writeFile(stopFile, "", { mode: 0o600 });
+  const pid = 1234;
+  const owners = new Map([[pid, "original"]]);
+  const calls: [string | undefined, number | string][] = [];
+  t.mock.method(process, "kill", (target: number, action: number | string) => {
+    const owner = owners.get(-target);
+    calls.push([owner, action]);
+    if (!owner) throw Object.assign(new Error(), { code: "ESRCH" });
+    return true;
+  });
+  const control = fixtureGroupControl(pid, stopFile);
+  assert.equal(control.probe(), "unknown");
+  owners.delete(pid);
+  owners.set(pid, "replacement");
+  assert.equal(control.probe(), "unknown");
+  control.signal("SIGTERM");
+  control.signal("SIGKILL");
+  assert.deepEqual(calls, [
+    ["original", 0],
+    ["replacement", 0],
+  ]);
+  assert.equal(await readFile(stopFile, "utf8"), "SIGTERM\nSIGKILL\n");
+});
 
 test(
   "preserves literal arguments, uses the supplied cwd and constructs the environment",
@@ -190,7 +196,7 @@ test(
       assert.equal(stderr?.toString(), "fixture stderr");
       assert.equal(result.stderrBytes, Buffer.byteLength("fixture stderr"));
     }
-    const tooLarge = await runProcess(
+    const tooLarge = await runFixtureProcess(
       request(["wait"], { stdin: new Uint8Array(stdin.length + 1) }),
     );
     assert.equal(tooLarge.code, "invalid-request");
@@ -207,7 +213,9 @@ test(
       ["/usr/bin/true", 0],
       ["/usr/bin/false", 1],
     ] as const) {
-      const result = await runProcess(request([], { executable, args: [] }));
+      const result = await runFixtureProcess(
+        request([], { executable, args: [] }),
+      );
       assert.equal(result.code, "exited");
       assert.equal(result.exitCode, code);
       assert.equal(result.cleanup, "confirmed");
@@ -221,7 +229,7 @@ test(
   async (t) => {
     const { request } = await fixture(t);
     const secret = "private-test-output";
-    const result = await runProcess(
+    const result = await runFixtureProcess(
       request(["echo", "17"], { stdin: Buffer.from(secret) }),
       {
         consumeOutput({ stdout }) {
@@ -243,10 +251,11 @@ test(
     const { cwd, request } = await fixture(t);
     const canary = "fixture-private-diagnostic";
     const file = join(cwd, canary);
-    await writeFile(file, "", { mode: 0o600 });
     for (const overrides of [
-      { executable: file },
-      { executable: `${file}-missing` },
+      { executable: process.execPath, args: ["--version"] },
+      { executable: "/usr/bin/true", args: ["--version"] },
+      { executable: "/dev/null", args: [] },
+      { executable: `/proc/self/${canary}`, args: [] },
       { cwd: `${file}-missing` },
     ]) {
       const { result, stdout, stderr } = await capture(
@@ -296,14 +305,16 @@ test(
   linux,
   async (t) => {
     const { cwd, request } = await fixture(t);
-    const signalled = await runProcess(request(["signal"]));
+    const signalled = await runFixtureProcess(request(["signal"]));
     assert.equal(signalled.code, "signalled");
     assert.equal(signalled.signal, "SIGTERM");
     assert.equal(signalled.cleanup, "confirmed");
-    const timedOut = await runProcess(request(["wait"], { timeoutMs: 150 }));
+    const timedOut = await runFixtureProcess(
+      request(["wait"], { timeoutMs: 150 }),
+    );
     assert.equal(timedOut.code, "timeout");
     assert.equal(timedOut.cleanup, "confirmed");
-    const cancelled = await runProcess(request(["wait", "pre-abort"]), {
+    const cancelled = await runFixtureProcess(request(["wait", "pre-abort"]), {
       signal: AbortSignal.abort("fixture-private-reason"),
     });
     assert.equal(cancelled.code, "cancelled");
@@ -338,13 +349,15 @@ for (const budget of ["concurrency", "capture"]) {
       const controller = new AbortController();
       const names = Array.from({ length: slots }, (_, i) => `slot-${i}`);
       const runs = names.map((name) =>
-        runProcess(request(["wait", name], limits), {
+        runFixtureProcess(request(["wait", name], limits), {
           signal: controller.signal,
         }),
       );
       try {
         await Promise.all(names.map((name) => ready(cwd, name)));
-        const excess = await runProcess(request(["wait", "excess"], limits));
+        const excess = await runFixtureProcess(
+          request(["wait", "excess"], limits),
+        );
         assert.equal(excess.code, "capacity");
         assert.equal(excess.cleanup, "not-started");
         assert.equal(existsSync(join(cwd, "pid-excess")), false);
@@ -354,7 +367,7 @@ for (const budget of ["concurrency", "capture"]) {
           assert.equal(run.code, "cancelled");
       }
       assert.equal(
-        (await runProcess(request(["output", "0", "0"], limits))).code,
+        (await runFixtureProcess(request(["output", "0", "0"], limits))).code,
         "exited",
       );
     },
@@ -367,7 +380,7 @@ test(
   async (t) => {
     const { cwd, request } = await fixture(t);
     const controller = new AbortController();
-    const run = runProcess(request(["ignore-term"]), {
+    const run = runFixtureProcess(request(["ignore-term"]), {
       signal: controller.signal,
     });
     try {
@@ -389,7 +402,7 @@ test(
   async (t) => {
     const { cwd, request } = await fixture(t);
     const controller = new AbortController();
-    const run = runProcess(request(["tree", "2"]), {
+    const run = runFixtureProcess(request(["tree", "2"]), {
       signal: controller.signal,
     });
     let pids: number[];
@@ -408,12 +421,12 @@ test(
 );
 
 test(
-  "leader exit detects a descendant retaining both output pipes",
+  "leader exit with an occupied numeric group leaves identity uncertain",
   linux,
   async (t) => {
     const { cwd, request } = await fixture(t);
     const { result, stdout, stderr } = await capture(request(["leave-pipes"]));
-    assert.equal(result.code, "descendants");
+    assert.equal(result.code, "cleanup-error");
     assert.equal(result.exitCode, 0);
     assert.equal(stdout, undefined);
     assert.equal(stderr, undefined);

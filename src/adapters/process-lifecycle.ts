@@ -11,6 +11,14 @@ const graceMs = 250;
 const killWaitMs = 1_000;
 const probeMs = 25;
 
+// Returned by trusted backend code for this launch. Delivery must only address
+// this invocation's group. A probe that cannot establish the original group's
+// state (including a possibly recycled number) must report "unknown".
+export interface ProcessGroupControl {
+  probe(): "present" | "absent" | "unknown";
+  signal(action: "SIGTERM" | "SIGKILL"): void;
+}
+
 function ignoreLateError(): void {}
 
 function absorbLateErrors(child: ChildProcessWithoutNullStreams) {
@@ -62,10 +70,10 @@ export function observeLinuxProcess(
   options: ProcessOptions,
   deadline: number,
   { stdout, stderr }: { stdout: Buffer; stderr: Buffer },
+  group: ProcessGroupControl,
 ): Promise<ProcessOutcome> {
   const signal = options.signal as AbortSignal | undefined;
-  const pid = child.pid;
-  if (pid === undefined) return closeFailedSpawn(child);
+  if (child.pid === undefined) return closeFailedSpawn(child);
 
   return new Promise((resolve) => {
     let stdoutBytes = 0;
@@ -95,18 +103,24 @@ export function observeLinuxProcess(
       detach.push(() => target.off(event, handler));
     }
 
-    // ESRCH is terminal for this numeric group ID. Never signal it again.
-    function group(action: 0 | "SIGTERM" | "SIGKILL") {
+    function probeGroup() {
       if (groupAbsent) return "absent";
-      if (pid === undefined || pid <= 1) return "unknown";
       try {
-        process.kill(-pid, action);
-        return "present";
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== "ESRCH")
-          return "unknown";
-        groupAbsent = true;
-        return "absent";
+        const state = group.probe();
+        groupAbsent = state === "absent";
+        return state;
+      } catch {
+        return "unknown";
+      }
+    }
+
+    function signalGroup(action: "SIGTERM" | "SIGKILL") {
+      if (groupAbsent) return;
+      try {
+        group.signal(action);
+      } catch {
+        // Losing a control channel can leave group members alive. Keep the
+        // bounded observation and escalation timers even if delivery fails.
       }
     }
 
@@ -155,7 +169,7 @@ export function observeLinuxProcess(
     }
 
     function checkCleanup() {
-      if (cause && leaderExited && group(0) === "absent" && closed)
+      if (cause && leaderExited && probeGroup() === "absent" && closed)
         finish(cause, "confirmed");
     }
 
@@ -169,13 +183,13 @@ export function observeLinuxProcess(
       if (settled || cause) return;
       cause = pendingStop() ?? reason;
       clearTimeout(runtime);
-      group("SIGTERM");
+      signalGroup("SIGTERM");
       // Output can no longer be delivered. Release the pipe handles even if
       // another session inherited a writer and never closes it.
       child.stdin.destroy();
       child.stdout.destroy();
       child.stderr.destroy();
-      grace = setTimeout(() => group("SIGKILL"), graceMs);
+      grace = setTimeout(() => signalGroup("SIGKILL"), graceMs);
       poll = setInterval(checkCleanup, probeMs);
       cleanupDeadline = setTimeout(() => {
         checkCleanup();
@@ -235,7 +249,7 @@ export function observeLinuxProcess(
       exitCode = code;
       exitSignal = sig;
       if (running()) {
-        const remaining = group(0);
+        const remaining = probeGroup();
         if (sig !== null) stop("signalled");
         else if (remaining === "present") stop("descendants");
         else if (remaining === "unknown" || code === null)

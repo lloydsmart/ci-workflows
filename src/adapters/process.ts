@@ -1,4 +1,4 @@
-import childProcess from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { debuglog } from "node:util";
 import { isMainThread } from "node:worker_threads";
 import {
@@ -7,7 +7,10 @@ import {
   type ProcessOutcome,
   type ProcessRequest,
 } from "../core/process.ts";
-import { observeLinuxProcess } from "./process-lifecycle.ts";
+import {
+  observeLinuxProcess,
+  type ProcessGroupControl,
+} from "./process-lifecycle.ts";
 import {
   checkFields,
   type PreparedProcess,
@@ -20,6 +23,7 @@ let reservedBytes = 0;
 function unavailable(
   code:
     | "unsupported-host"
+    | "termination-unavailable"
     | "cancelled"
     | "capacity"
     | "invalid-request"
@@ -52,11 +56,29 @@ function supported() {
   );
 }
 
-// The only entry point for platform integrations. The caller selects the tool
-// and complete invocation after establishing the reviewed contract's authority.
-export async function runProcess(
+// Bind control at launch. Return undefined only for a confirmed refusal
+// before spawning. An exception during hand-off leaves ownership uncertain.
+type Launch = (request: PreparedProcess) =>
+  | {
+      child: ChildProcessWithoutNullStreams;
+      group: ProcessGroupControl;
+    }
+  | undefined;
+
+// The host selects the backend at composition time. Requests and options
+// cannot select it. All runners share the coordinator's admission counters.
+export function createProcessRunner(launch?: Launch) {
+  return (request: ProcessRequest, options: ProcessOptions = {}) =>
+    executeProcess(launch, request, options);
+}
+
+// No production termination backend has been established on this baseline.
+export const runProcess = createProcessRunner();
+
+async function executeProcess(
+  launch: Launch | undefined,
   request: ProcessRequest,
-  options: ProcessOptions = {},
+  options: ProcessOptions,
 ): Promise<ProcessOutcome> {
   if (!supported()) return unavailable("unsupported-host");
   let prepared: PreparedProcess;
@@ -85,6 +107,7 @@ export async function runProcess(
   } catch {
     return unavailable("invalid-request");
   }
+  if (!launch) return unavailable("termination-unavailable");
   const stdoutCapacity = Math.min(prepared.stdoutBytes, prepared.combinedBytes);
   const stderrCapacity = Math.min(prepared.stderrBytes, prepared.combinedBytes);
   const bytes = stdoutCapacity + stderrCapacity;
@@ -106,20 +129,19 @@ export async function runProcess(
     };
     if (executionOptions.signal?.aborted) return unavailable("cancelled");
     if (performance.now() >= deadline) return unavailable("timeout");
-    const child = childProcess.spawn(prepared.executable, prepared.args, {
-      cwd: prepared.cwd,
-      env: prepared.env,
-      shell: false,
-      detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
     releaseSlot = false;
+    const launched = launch(prepared);
+    if (launched === undefined) {
+      releaseSlot = true;
+      return unavailable("spawn-error");
+    }
     const result = await observeLinuxProcess(
-      child,
+      launched.child,
       prepared,
       executionOptions,
       deadline,
       capture,
+      launched.group,
     );
     // Never admit a replacement for a group whose termination was uncertain.
     releaseSlot = result.cleanup !== "unconfirmed";

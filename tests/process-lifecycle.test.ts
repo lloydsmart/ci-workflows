@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import childProcess, {
-  type ChildProcessWithoutNullStreams,
-} from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { test, type TestContext } from "node:test";
-import { runProcess } from "../src/adapters/process.ts";
+import { createProcessRunner } from "../src/adapters/process.ts";
 import { processLimits, type ProcessOptions } from "../src/core/process.ts";
-import { observeLinuxProcess } from "../src/adapters/process-lifecycle.ts";
+import {
+  observeLinuxProcess,
+  type ProcessGroupControl,
+} from "../src/adapters/process-lifecycle.ts";
 
 const prepared = {
   executable: "/fixture/unexecuted",
@@ -20,7 +21,11 @@ const prepared = {
   combinedBytes: 4,
 };
 
-function observe(child: EventEmitter, options: ProcessOptions = {}) {
+function observe(
+  child: EventEmitter,
+  group: ProcessGroupControl,
+  options: ProcessOptions = {},
+) {
   return observeLinuxProcess(
     child as ChildProcessWithoutNullStreams,
     prepared,
@@ -30,6 +35,7 @@ function observe(child: EventEmitter, options: ProcessOptions = {}) {
       stdout: Buffer.alloc(prepared.stdoutBytes),
       stderr: Buffer.alloc(prepared.stderrBytes),
     },
+    group,
   );
 }
 
@@ -53,25 +59,50 @@ function fixture(t: TestContext) {
     stderr: new Pipe(),
     unref: t.mock.fn(),
   });
-  const state = { group: "present", now: 0 };
+  type Owner = "original" | "replacement";
+  const state: { owner: Owner | null; available: boolean; now: number } = {
+    owner: "original",
+    available: true,
+    now: 0,
+  };
   t.mock.method(performance, "now", () => state.now);
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  const actions: (number | string)[] = [];
-  t.mock.method(process, "kill", (pid: number, action: NodeJS.Signals | 0) => {
-    assert.equal(pid, -child.pid);
-    actions.push(action);
-    if (state.group !== "present")
-      throw Object.assign(new Error("sensitive operating-system message"), {
-        code: state.group === "absent" ? "ESRCH" : "EPERM",
-      });
-    return true;
-  });
+  const actions: string[] = [];
+  const delivered: Record<Owner, string[]> = { original: [], replacement: [] };
+  const group: ProcessGroupControl = {
+    probe() {
+      actions.push("probe");
+      if (!state.available) throw new Error("sensitive host error");
+      return state.owner === "original" ? "present" : "absent";
+    },
+    signal(action) {
+      actions.push(action);
+      if (!state.available)
+        throw Object.assign(new Error("sensitive host error"), {
+          code: "ESRCH",
+        });
+      if (state.owner === "original") delivered.original.push(action);
+    },
+  };
+  // Trap numeric operations even if the lifecycle regresses. This fake routes
+  // them to the *current* holder of the number, always within the model.
+  const numericKill = t.mock.method(
+    process,
+    "kill",
+    (_pid: number, action: NodeJS.Signals | 0) => {
+      if (state.owner === null)
+        throw Object.assign(new Error(), { code: "ESRCH" });
+      if (action !== 0) delivered[state.owner].push(action);
+      return true;
+    },
+  );
+  t.after(() => assert.equal(numericKill.mock.callCount(), 0));
   function advance(ms: number) {
     state.now += ms;
     t.mock.timers.tick(ms);
   }
   function leaderExit() {
-    state.group = "absent";
+    state.owner = null;
     child.emit("exit", 0, null);
   }
   function completePipes() {
@@ -79,7 +110,17 @@ function fixture(t: TestContext) {
     child.stderr.readableEnded = true;
     child.emit("close", 0, null);
   }
-  return { child, state, actions, advance, leaderExit, completePipes };
+  return {
+    child,
+    group,
+    state,
+    actions,
+    delivered,
+    advance,
+    leaderExit,
+    completePipes,
+    observe: (options?: ProcessOptions) => observe(child, group, options),
+  };
 }
 
 for (const name of ["stdin", "stdout", "stderr"] as const) {
@@ -87,7 +128,7 @@ for (const name of ["stdin", "stdout", "stderr"] as const) {
     test(`${name} ${event} before completion invalidates output`, async (t) => {
       const f = fixture(t);
       const parser = t.mock.fn(() => undefined);
-      const result = observe(f.child, { consumeOutput: parser });
+      const result = f.observe({ consumeOutput: parser });
       f.child.emit("spawn");
       f.child.stdin.writableFinished = false;
       f.child[name].emit(event, new Error("sensitive stream error"));
@@ -107,28 +148,68 @@ for (const name of ["stdin", "stdout", "stderr"] as const) {
 
 test("leader and absent group do not establish EOF; runtime also bounds draining", async (t) => {
   const f = fixture(t);
-  const result = observe(f.child);
+  const result = f.observe();
   f.child.emit("spawn");
   f.leaderExit();
   // An escaped writer holds a pipe. Even a later process using the same
   // numeric ID must never be signalled after the first ESRCH.
-  f.state.group = "present";
+  f.state.owner = "replacement";
   f.advance(prepared.timeoutMs);
   assert.ok(f.child.stdout.destroyed && f.child.stderr.destroyed);
   f.advance(1_250);
   const outcome = await result;
-  assert.deepEqual(f.actions, [0]);
+  assert.deepEqual(f.actions, ["probe"]);
   assert.equal(outcome.code, "timeout");
   assert.equal(outcome.cleanup, "unconfirmed");
   assert.equal(f.child.unref.mock.callCount(), 1);
   assert.doesNotThrow(() => f.child.stdout.emit("error", new Error("late")));
 });
 
+for (const reuse of ["before TERM", "before KILL"]) {
+  test(`ID reuse ${reuse} precedes the first absence observation`, async (t) => {
+    const f = fixture(t);
+    const controller = new AbortController();
+    const parser = t.mock.fn(() => undefined);
+    const result = f.observe({
+      signal: controller.signal,
+      consumeOutput: parser,
+    });
+    f.child.emit("spawn");
+    if (reuse === "before KILL") controller.abort();
+
+    // The leader was reaped, but its JS exit callback has not run. Between
+    // callbacks the original group disappears and its number is reassigned.
+    f.state.owner = null;
+    f.state.owner = "replacement";
+    assert.deepEqual(f.actions, reuse === "before KILL" ? ["SIGTERM"] : []);
+    if (reuse === "before KILL") f.state.available = false;
+    else controller.abort();
+    f.child.emit("exit", 0, null);
+    f.completePipes();
+    f.advance(250);
+    f.advance(1_000);
+
+    const outcome = await result;
+    assert.equal(outcome.code, "cancelled");
+    if (reuse === "before KILL") {
+      assert.ok(f.actions.includes("SIGKILL"));
+      assert.deepEqual(f.delivered.original, ["SIGTERM"]);
+      assert.equal(outcome.cleanup, "unconfirmed");
+    } else {
+      assert.ok(f.actions.includes("SIGTERM"));
+      assert.deepEqual(f.delivered.original, []);
+      assert.equal(outcome.cleanup, "confirmed");
+    }
+    assert.deepEqual(f.delivered.replacement, []);
+    assert.equal(parser.mock.callCount(), 0);
+  });
+}
+
 test("uncertain group after exit escalates and returns a bounded cleanup failure", async (t) => {
   const f = fixture(t);
-  const result = observe(f.child);
+  const result = f.observe();
   f.child.emit("spawn");
-  f.state.group = "denied";
+  f.state.available = false;
   f.child.emit("exit", 0, null);
   f.completePipes();
   f.advance(249);
@@ -147,10 +228,10 @@ test("uncertain group after exit escalates and returns a bounded cleanup failure
 test("a group signal alone never proves cleanup or leader exit", async (t) => {
   const f = fixture(t);
   const controller = new AbortController();
-  const result = observe(f.child, { signal: controller.signal });
+  const result = f.observe({ signal: controller.signal });
   f.child.emit("spawn");
   controller.abort();
-  f.state.group = "absent";
+  f.state.owner = null;
   f.advance(1_250);
   const outcome = await result;
   assert.equal(outcome.cleanup, "unconfirmed");
@@ -162,7 +243,7 @@ for (const cancelFirst of [true, false]) {
   test(`first stop cause survives cancellation/overflow race (cancel first ${cancelFirst})`, async (t) => {
     const f = fixture(t);
     const controller = new AbortController();
-    const result = observe(f.child, { signal: controller.signal });
+    const result = f.observe({ signal: controller.signal });
     f.child.emit("spawn");
     f.child.stdout.emit("data", Buffer.from("123"));
     if (cancelFirst) controller.abort();
@@ -182,7 +263,7 @@ for (const cancelBeforeClose of [true, false]) {
   test(`cancellation races final stream closure (cancel before closure ${cancelBeforeClose})`, async (t) => {
     const f = fixture(t);
     const controller = new AbortController();
-    const result = observe(f.child, { signal: controller.signal });
+    const result = f.observe({ signal: controller.signal });
     f.child.emit("spawn");
     f.leaderExit();
     if (cancelBeforeClose) controller.abort();
@@ -196,7 +277,7 @@ for (const cancelBeforeClose of [true, false]) {
 
 test("an expired monotonic deadline wins even before its timer is dispatched", async (t) => {
   const f = fixture(t);
-  const result = observe(f.child);
+  const result = f.observe();
   f.child.emit("spawn");
   f.state.now = prepared.timeoutMs;
   f.child.stdout.emit("data", Buffer.from("overflow"));
@@ -208,7 +289,7 @@ test("an expired monotonic deadline wins even before its timer is dispatched", a
 test("child close without both EOFs cannot deliver parser input", async (t) => {
   const f = fixture(t);
   const parser = t.mock.fn(() => undefined);
-  const result = observe(f.child, { consumeOutput: parser });
+  const result = f.observe({ consumeOutput: parser });
   f.child.emit("spawn");
   f.child.stdout.emit("data", Buffer.from("data"));
   f.leaderExit();
@@ -220,7 +301,7 @@ test("child close without both EOFs cannot deliver parser input", async (t) => {
 
 test("a rejected asynchronous parser becomes a fixed diagnostic", async (t) => {
   const f = fixture(t);
-  const result = observe(f.child, {
+  const result = f.observe({
     // @ts-expect-error An untyped integration accidentally returning a Promise.
     consumeOutput: async () => {
       throw new Error("private parser message");
@@ -234,9 +315,19 @@ test("a rejected asynchronous parser becomes a fixed diagnostic", async (t) => {
   assert.doesNotMatch(JSON.stringify(outcome), /private/);
 });
 
+// These fixtures have no PID. Their cleanup must never consult group state.
+const noChildGroup: ProcessGroupControl = {
+  probe() {
+    assert.fail("No child to probe");
+  },
+  signal() {
+    assert.fail("No child to signal");
+  },
+};
+
 test("descriptor exhaustion before stdio exists cannot leak an async spawn error", async () => {
   const child = new EventEmitter();
-  const result = observe(child);
+  const result = observe(child, noChildGroup);
   assert.doesNotThrow(() => child.emit("error", new Error("private command")));
   child.emit("close");
   const outcome = await result;
@@ -252,7 +343,7 @@ test("a failed spawn keeps its slot until all allocated pipes and the child hand
     stderr: new Pipe(),
   });
   let released = false;
-  const result = observe(child).then((outcome) => {
+  const result = observe(child, noChildGroup).then((outcome) => {
     released = true;
     return outcome;
   });
@@ -274,7 +365,7 @@ test("a failed spawn keeps its slot until all allocated pipes and the child hand
 test("an unclosed handle after a failed spawn has bounded, unconfirmed cleanup", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const child = Object.assign(new EventEmitter(), { unref: t.mock.fn() });
-  const result = observe(child);
+  const result = observe(child, noChildGroup);
   child.emit("error", new Error("private command"));
   t.mock.timers.tick(1_250);
   const outcome = await result;
@@ -290,7 +381,7 @@ test("a failed synchronous stdin write takes the same cleanup path as a stream e
   t.mock.method(f.child.stdin, "end", () => {
     throw new Error("sensitive");
   });
-  const result = observe(f.child);
+  const result = f.observe();
   f.child.emit("spawn");
   f.leaderExit();
   f.completePipes();
@@ -299,10 +390,13 @@ test("a failed synchronous stdin write takes the same cleanup path as a stream e
   assert.equal(outcome.cleanup, "confirmed");
 });
 
-test("admission retires each slot with an unconfirmed leader", async (t) => {
+test("admission retires each slot with unconfirmed group cleanup after leader exit", async (t) => {
   if (process.platform !== "linux" || process.arch !== "x64") return t.skip();
   const f = fixture(t);
-  t.mock.method(childProcess, "spawn", () => f.child);
+  const runProcess = createProcessRunner(() => ({
+    child: f.child as unknown as ChildProcessWithoutNullStreams,
+    group: f.group,
+  }));
   const request = {
     executable: "/fixture/unexecuted",
     args: [],
@@ -314,10 +408,16 @@ test("admission retires each slot with an unconfirmed leader", async (t) => {
     combinedBytes: 0,
   };
   for (let i = 0; i < processLimits.concurrent; i++) {
+    f.state.owner = "original";
+    f.state.available = true;
     const controller = new AbortController();
     const result = runProcess(request, { signal: controller.signal });
     f.child.emit("spawn");
     controller.abort();
+    f.state.owner = "replacement";
+    f.state.available = false;
+    f.child.emit("exit", 0, null);
+    f.completePipes();
     f.advance(1_250);
     assert.equal((await result).cleanup, "unconfirmed");
   }

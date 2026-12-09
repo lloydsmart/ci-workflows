@@ -50,6 +50,7 @@ export type ProcessCode =
   | "signalled"
   | "invalid-request"
   | "unsupported-host"
+  | "termination-unavailable"
   | "capacity"
   | "spawn-error"
   | "cancelled"
