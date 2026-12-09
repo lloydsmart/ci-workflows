@@ -1,6 +1,6 @@
 # Capability catalogue
 
-This is a planning catalogue. No capability is implemented or verified. A module identity names a check that can be planned, authorised and reported independently. Tool choices in the first table are candidates pending upstream suitability and security review. [Module contract](adr/0005-capability-modules.md)
+This is a planning catalogue for validation modules. Phase 2B.2 implements internal discovery for the initial slice and a bounded Cargo workspace example. Module implementation and consumer verification remain open. [Discovery evidence and limits](architecture/capability-discovery.md) A module identity names a check that can be planned, authorised and reported independently. Tool choices in the first table are candidates pending upstream suitability and security review. [Module contract](adr/0005-capability-modules.md)
 
 ## v0.1.0 candidates
 
