@@ -1,6 +1,7 @@
 import type { Discovery } from "../core/discovery/model.ts";
 import { assessImpact, requireTestedRevision } from "../core/impact.ts";
 import type { Revision, RevisionSelection } from "../core/revision.ts";
+import type { RepositorySnapshot } from "../core/snapshot.ts";
 import { discoverSnapshot } from "./discovery.ts";
 import type { GitRepository } from "./git.ts";
 
@@ -23,10 +24,11 @@ function budget(limit: number | undefined, ceiling: number): number {
 
 // The selection comes from selectComparison. Its checkout check precedes even
 // full validation. Subsequent snapshot reads use only those immutable IDs.
-export async function assessRepositoryImpact(
+export async function acquireImpactDiscovery(
   reader: Pick<GitRepository, "snapshot">,
   selection: RevisionSelection,
   limits: AcquisitionLimits = {},
+  inspectSnapshot?: (snapshot: RepositorySnapshot) => void,
 ) {
   requireTestedRevision(selection);
   const { tested } = selection;
@@ -53,6 +55,7 @@ export async function assessRepositoryImpact(
       if (entry.type === "file" || entry.type === "symlink")
         captureRemaining -= entry.size;
     }
+    inspectSnapshot?.(snapshot);
     const result = discoverSnapshot(snapshot, inspectRemaining);
     inspectRemaining -= result.inspectedBytes;
     return result;
@@ -82,5 +85,18 @@ export async function assessRepositoryImpact(
       }
     }
   }
-  return assessImpact(selection, candidate, history);
+  return { discovery: candidate, history };
+}
+
+export async function assessRepositoryImpact(
+  reader: Pick<GitRepository, "snapshot">,
+  selection: RevisionSelection,
+  limits: AcquisitionLimits = {},
+) {
+  const { discovery, history } = await acquireImpactDiscovery(
+    reader,
+    selection,
+    limits,
+  );
+  return assessImpact(selection, discovery, history);
 }

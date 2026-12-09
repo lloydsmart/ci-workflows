@@ -36,7 +36,7 @@ export async function captureObjects(
   const blobs = entries.filter((entry) => entry.type === "blob");
   for (const entry of entries) {
     if (!objectId(entry.oid)) throw new Error("Invalid inventory object ID");
-    if (entry.type === "tree") builder.addDirectory(entry.path);
+    if (entry.type === "tree") builder.addDirectory(entry.path, entry.oid);
     if (entry.type === "commit") builder.addGitlink(entry.path, entry.oid);
   }
   if (!blobs.length) return;

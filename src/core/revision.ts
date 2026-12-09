@@ -84,6 +84,12 @@ export type RevisionSelection =
   | InvalidRevision
   | ({
       readonly tested: RepositoryRevision;
+      // Verified merge parents remain available when historical trees cannot
+      // be compared. Neither parent authenticates a source of policy.
+      readonly pullRequestParents?: {
+        readonly base: ObjectId;
+        readonly head: ObjectId;
+      };
     } & (
       | { readonly kind: "full" }
       | {

@@ -124,17 +124,25 @@ export class SnapshotBuilder {
         throw new Error("Snapshot blob ID mismatch");
     }
     const digest = createHash("sha256").update(content).digest("hex");
+    const git = expectedGitOid === undefined ? {} : { oid: expectedGitOid };
     this.#retain(
       mode === "120000"
-        ? { path, mode, size, digest, type: "symlink" }
-        : { path, mode, size, digest, type: "file" },
+        ? { path, mode, size, digest, type: "symlink", ...git }
+        : { path, mode, size, digest, type: "file", ...git },
     );
     this.#content.set(path, content);
     this.#contentBytes += size;
   }
 
-  addDirectory(path: string): void {
-    this.#retain({ path, type: "directory", mode: "040000" });
+  addDirectory(path: string, oid?: ObjectId): void {
+    if (oid !== undefined && !objectId(oid))
+      throw new Error("Invalid snapshot tree ID");
+    this.#retain({
+      path,
+      type: "directory",
+      mode: "040000",
+      ...(oid && { oid }),
+    });
   }
 
   addGitlink(path: string, oid: ObjectId): void {
