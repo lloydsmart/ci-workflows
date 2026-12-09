@@ -1,0 +1,72 @@
+# Developing CI Workflows
+
+Phase 1 supports development on Node.js 24. The reproducible Linux x64 setup uses Node.js 24.24.0 and its bundled npm 11.21.3. GitHub selects the patch version of its native `node24` action runtime. The two entry points use only the informational operation `about`. [Node.js release archive](https://nodejs.org/dist/v24.24.0/) · [GitHub action runtime reference](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax#runsusing-for-javascript-actions)
+
+## Install and check
+
+From the repository root, select the version in [.nvmrc](../.nvmrc). With nvm, run `nvm install` and `nvm use`. Confirm `node --version` and `npm --version` before running the checks.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run typecheck
+npm run lint
+npm run format:check
+npm run bundle:check
+npm test
+```
+
+`npm ci` installs from the lockfile. Keep optional platform packages enabled for the compiler, linter and bundler. The project disables dependency install hooks in [.npmrc](../.npmrc). Run `npm run format` to format TypeScript and hand-maintained JSON. The Node.js test runner executes the TypeScript tests directly. Tests exercise both standalone bundles in temporary directories and check output and exit codes for valid and invalid input. [npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci/) · [Node.js TypeScript support](https://nodejs.org/docs/latest-v24.x/api/typescript.html) · [Node.js test runner](https://nodejs.org/docs/latest-v24.x/api/test.html)
+
+## Build and verify the bundles
+
+`npm run build` produces [dist/cli.mjs](../dist/cli.mjs) and [dist/actions.mjs](../dist/actions.mjs). Review source and generated changes together. To verify someone else's changes, run `npm run bundle:check` **before** running the build. It rebuilds in memory and compares the directory entries and file bytes with the proposed distribution. After editing source, build, check again and run the tests. The build inspects esbuild's input and import lists to keep the foundation bundles self-contained. [esbuild build API](https://esbuild.github.io/api/)
+
+```sh
+npm run build
+npm run bundle:check
+npm test
+node dist/cli.mjs about
+INPUT_OPERATION=about node dist/actions.mjs
+```
+
+Either file can be copied and run with Node 24 alone. Both print `CI Workflows development foundation. No validation was run.` An absent or unknown operation exits with status 2. The CLI also rejects extra arguments. The [action metadata](../action.yml) maps the native GitHub entry point to the same bundle exercised locally.
+
+## Source layout
+
+| Location | Responsibility |
+| --- | --- |
+| [src/core](../src/core/foundation.ts) | Platform-independent TypeScript shared by both adapters. Its own strict compiler check has only the ECMAScript standard library and no ambient Node or browser types. |
+| [CLI adapter](../src/adapters/cli.ts) | Translate command-line arguments and write the result or usage diagnostic. |
+| [Actions adapter](../src/adapters/actions.ts) | Read the action input and translate the result to process output and status. |
+| [Build script](../scripts/bundle.ts) and [tests](../tests) | Development-only bundling, byte comparison and tests. |
+| [dist](../dist) | Generated JavaScript distributed alongside its corresponding source. |
+
+As the [architecture](architecture/README.md) is implemented, discovery, change-impact analysis, capability modules and their registry belong behind the adapters. Add those source directories with their first implementations. Host-specific tool provisioning and process execution belong in services outside the platform-independent core.
+
+## Dependency and provenance review
+
+The private package uses `AGPL-3.0-only` and has zero runtime npm dependencies. Exact development versions live in [package.json](../package.json). The [lockfile](../package-lock.json) identifies the registry tarball and SHA-512 integrity for each of its 61 package entries, including optional binaries for other platforms. The Linux x64 installation selects eight packages. The following licence findings cover the current lockfile.
+
+| Development dependency | Purpose and declared licence | Source |
+| --- | --- | --- |
+| TypeScript 7.0.2 and its platform packages | Strict type checking, Apache-2.0 | [Microsoft TypeScript](https://github.com/microsoft/TypeScript) |
+| Biome 2.6.10 and its platform packages | TypeScript/JSON linting and formatting in one tool, MIT OR Apache-2.0 | [Biome](https://github.com/biomejs/biome) |
+| esbuild 0.28.2 and its platform packages | Standalone ESM bundles, MIT | [esbuild](https://github.com/evanw/esbuild) |
+| @types/node 24.19.4 | Development declarations for the runtime major, MIT | [DefinitelyTyped](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node) |
+| undici-types 7.24.6 | Transitive declarations used by @types/node, MIT | [Undici](https://github.com/nodejs/undici) |
+
+For an update, review the publisher's source, licence, transitive changes and install behaviour, then regenerate the lockfile and both bundles. Review any newly included third-party code and its notice obligations before distribution. [Distribution decision](adr/0009-compatibility-distribution-licensing.md)
+
+## Bootstrap CI
+
+The [workflow](../.github/workflows/bootstrap.yml) runs on pull requests, pushes to `main` and manual dispatch. The foundation job runs the locked install and checks above, rebuilds and exercises the native action. Two independent jobs check workflow syntax and local documentation links, and scan fetched Git history including the tested commit. The scanner uses embedded upstream rules, redacts findings and reads Git objects from outside the candidate working directory. This workflow tests this repository. Consumer coverage is recorded separately in the [matrix](coverage.md).
+
+The workflow pins checkout and setup-node by upstream commit, disables checkout credential persistence and package caching, and grants only repository contents read access. The standalone Linux tools are downloaded from upstream releases and verified against pinned SHA-256 digests before execution. actionlint 1.7.12 and Gitleaks 8.30.1 declare MIT. lychee 0.24.2 offers MIT or Apache-2.0. These tools run only during development or CI. [Checkout](https://github.com/actions/checkout/tree/3d3c42e5aac5ba805825da76410c181273ba90b1) · [Setup Node](https://github.com/actions/setup-node/tree/8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce) · [actionlint](https://github.com/rhysd/actionlint/releases/tag/v1.7.12) · [Gitleaks](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) · [lychee](https://github.com/lycheeverse/lychee/tree/lychee-v0.24.2#license)
+
+With the pinned executables on your path, run the repository checks locally. The link check includes tracked Markdown and proposed new files. External URLs are outside this offline check.
+
+```sh
+actionlint
+git ls-files -co --exclude-standard -z -- '*.md' |
+  xargs -0 -r lychee --config /dev/null --offline --include-fragments=anchor-only --no-progress --
+```
