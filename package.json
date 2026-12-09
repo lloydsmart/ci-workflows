@@ -1,0 +1,28 @@
+{
+  "name": "ci-workflows",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared TypeScript foundation for CI Workflows",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": "24.x",
+    "npm": "11.x"
+  },
+  "packageManager": "npm@11.21.3",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.core.json && tsc -p tsconfig.json",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "test": "node --test \"tests/*.test.ts\"",
+    "build": "node scripts/bundle.ts",
+    "bundle:check": "node scripts/bundle.ts --check"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "24.19.4",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

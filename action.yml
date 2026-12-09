@@ -1,0 +1,9 @@
+name: Foundation smoke test
+description: Print development foundation information
+inputs:
+  operation:
+    description: Use about to identify this development build
+    required: true
+runs:
+  using: node24
+  main: dist/actions.mjs

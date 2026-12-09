@@ -6,12 +6,13 @@ The local CLI will use the same engine for working-tree and staged-file validati
 
 ## Development status
 
-Phase 0 records the architecture. There is no released workflow, CLI or implemented validator. The first release, v0.1.0, targets one complete path from discovery to results, with Homelab as the first consumer. The v0.2.0 target is coverage of the owner's existing CI across eleven repositories.
+Phase 1 provides a strict TypeScript foundation, two standalone JavaScript entry points and bootstrap CI for this repository. Both entry points support only the informational `about` operation. Consumer validation and releases are future work. The first release, v0.1.0, targets one complete path from discovery to results, with Homelab as the first consumer. The v0.2.0 target is coverage of the owner's existing CI across eleven repositories.
 
 ## Documentation
 
 | To find | Read |
 | --- | --- |
+| Local installation, checks and bundle verification | [Development guide](docs/development.md) |
 | Components, data flow and open design questions | [Architecture](docs/architecture/README.md) |
 | Decisions, alternatives and consequences | [Accepted ADRs](docs/adr/README.md) |
 | What a validator may execute or access | [Security and trust model](docs/security.md) |
