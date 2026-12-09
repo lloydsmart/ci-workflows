@@ -1,6 +1,6 @@
 # Implementation and adoption roadmap
 
-Phase 0 established the documentation and ten accepted decisions. Phase 1 merged at `3319ce8572928d27ae581e0c7415327efe92e276` with passing bootstrap CI. Phase 2A covers immutable Git input acquisition and comparison evidence. Its implementation awaits owner review. Phase 2B will address index and working-tree snapshots. [Development foundation](development.md) · [Git input model](architecture/git-inputs.md)
+Phase 0 established the documentation and ten accepted decisions. Phase 1 merged at `3319ce8572928d27ae581e0c7415327efe92e276` with passing bootstrap CI. Phase 2A merged through PR #2 at `a9d760778a032a34c088dd03d0e1d001bb5ec309`. Phase 2B.1 adds an internal inventory of committed, staged and working-tree inputs for owner review. The local foundation suite passed all 56 tests, including disposable repositories covering partial staging, ignore rules and acquisition failures. Both bundles, offline documentation links, workflow lint and secret scans of history and proposed files passed locally. Phase 2B.2 will address capability discovery after owner authorisation. [Development foundation](development.md) · [Git input model](architecture/git-inputs.md)
 
 Consumer capability and adoption milestones remain open. The milestones below define intended outcomes. [Release strategy](adr/0010-release-adoption.md)
 

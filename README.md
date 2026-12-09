@@ -6,7 +6,7 @@ The local CLI will use the same engine for working-tree and staged-file validati
 
 ## Development status
 
-Phase 1 is merged and bootstrap CI passes. Phase 2A adds an internal Git input model for owner review. It identifies the tested commit and tree and records what changed between immutable revisions. Both public entry points support only the informational `about` operation. [Git inputs and comparison rules](docs/architecture/git-inputs.md)
+Phase 1 is merged and bootstrap CI passes. Phase 2A merged through PR #2 with an internal model for immutable revisions and comparison evidence. Phase 2B.1 extends that model with staged and working-tree snapshots for owner review. Both public entry points support only the informational `about` operation. [Git inputs and comparison rules](docs/architecture/git-inputs.md)
 
 Consumer validation and releases are future work. The first release, v0.1.0, targets one complete path from discovery to results, with Homelab as the first consumer. The v0.2.0 target is coverage of the owner's existing CI across eleven repositories.
 

@@ -10,6 +10,8 @@ type ReadOptions = {
   objectDirectory?: string;
   input?: string;
   prefix?: number;
+  timeoutMs?: number;
+  maxOutput?: number;
 };
 
 // Only internal callers provide commands. Paths and object IDs are separate arguments.
@@ -17,6 +19,12 @@ export async function runGit(
   args: readonly string[],
   options: ReadOptions = {},
 ): Promise<GitOutput> {
+  const timeout = Math.min(options.timeoutMs ?? 30_000, 30_000);
+  const maximum = Math.min(options.maxOutput ?? outputLimit, outputLimit);
+  if (!Number.isSafeInteger(timeout) || timeout < 1)
+    throw new HistoryUnavailable("Git read deadline exceeded");
+  if (!Number.isSafeInteger(maximum) || maximum < 0)
+    throw new Error("Invalid Git output limit");
   const child = spawn(
     "/usr/bin/git",
     ["--no-pager", "--no-replace-objects", ...args],
@@ -52,7 +60,7 @@ export async function runGit(
     const limitExceeded = () =>
       abort(new HistoryUnavailable("Git read limit exceeded"));
     const processFailed = () => abort(new Error("Git process failed"));
-    const timer = setTimeout(limitExceeded, 30_000);
+    const timer = setTimeout(limitExceeded, timeout);
     child.on("error", processFailed);
     child.stdin.on("error", processFailed);
     child.stderr.on("error", processFailed);
@@ -67,7 +75,7 @@ export async function runGit(
           ? chunk
           : chunk.subarray(0, options.prefix - size);
       size += bytes.length;
-      if (size > outputLimit) return limitExceeded();
+      if (size > maximum) return limitExceeded();
       chunks.push(bytes);
       if (size === options.prefix) {
         completePrefix = true;
