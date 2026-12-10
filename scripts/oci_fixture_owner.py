@@ -59,6 +59,10 @@ def terminate(kill, events):
     # The kernel serialises this operation against forks and migration. The
     # only external admission was synchronous and has already been closed.
     write_once(kill, b"1")
+    wait_empty(events)
+
+
+def wait_empty(events):
     deadline = time.monotonic() + CLEANUP_SECONDS
     poller = select.poll()
     poller.register(events, select.POLLPRI | select.POLLERR)
@@ -102,7 +106,7 @@ def held_scope(domain):
     # refuse all paths except the service containing this sole monitor process.
     rel = domain.relative_to(CGROUP)
     check(os.getuid() != 0 and domain.resolve(strict=True) == domain
-          and re.fullmatch(r"preflight-[0-9a-f]{32}\.service", domain.name)
+          and re.fullmatch(r"system\.slice/preflight-[0-9a-f]{32}\.service/attempt", str(rel))
           and membership("self") == f"/{rel}/monitor", "owner_location")
     check((domain / "monitor/cgroup.procs").read_bytes().splitlines()
           == [str(os.getpid()).encode()] and (domain / "cgroup.type").read_bytes() == b"domain\n"

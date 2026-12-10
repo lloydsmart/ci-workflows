@@ -178,6 +178,10 @@ def package_files():
     expected_owners = {f"{pkg if path in (RUNTIME, PROFILE) else pkg + ':amd64'}: {path}"
                        for path, (pkg, _, _) in FILES.items()}
     query("ownership", expected_owners, "-S", "--", *map(str, FILES))
+    verify_files()
+
+
+def verify_files():
     for path, (_, _, digest) in FILES.items():
         require(path.resolve(strict=True) == path, "candidate_files_mismatch")
         for entry in (*path.parents, path):

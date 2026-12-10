@@ -1,9 +1,13 @@
 """Privileged single-use preparation for the owner-dispatched disposable VM."""
 
+import array
+from contextlib import ExitStack
 import grp
 import os
 from pathlib import Path
 import pwd
+import re
+import socket
 import stat
 import subprocess
 import sys
@@ -81,34 +85,218 @@ def prepare_account():
     require(policy.returncode in (0, 1) and policy.stdout == denial and not policy.stderr, "sudo_policy")
 
 
-def unit_command(unit):
+def runtime(role, case):
+    if role == "recovery":
+        return 155 if case == "baseline" else 30
+    if case == "expiry":
+        return 8
+    return 140 if case == "baseline" else 22
+
+
+def unit_command(unit, role="execution", case="baseline", peer="-"):
     code = "/run/ci-oci-code"
+    if role == "execution":
+        scope_access = ("Delegate=cpu memory pids", "DelegateSubgroup=monitor",
+                        "ReadWritePaths=/tmp /sys/fs/cgroup/system.slice/" + unit)
+    else:
+        scope_access = ("Delegate=no", "ProtectControlGroups=yes", "ReadWritePaths=/tmp")
     properties = (
         "Type=exec", "Slice=system.slice", "User=" + ACCOUNT, "Group=" + ACCOUNT,
         "SupplementaryGroups=", "NoNewPrivileges=yes", "CapabilityBoundingSet=", "AmbientCapabilities=",
-        "Delegate=cpu memory pids", "DelegateSubgroup=monitor", "KillMode=control-group",
+        *scope_access, "KillMode=process",
+        "ExitType=main", "Restart=no", "OOMPolicy=continue", "NotifyAccess=none",
         "CPUQuota=75%", "MemoryMax=192M", "MemorySwapMax=0", "TasksMax=40",
-        "RuntimeMaxSec=140s", "TimeoutStartSec=10s", "TimeoutStopSec=3s",
+        f"RuntimeMaxSec={runtime(role, case)}s", "TimeoutStartSec=10s", "TimeoutStopSec=3s",
         "ProtectHome=yes", "ProtectSystem=strict", "PrivateNetwork=yes",
         "TemporaryFileSystem=/run:ro /var/tmp:ro",
         f"BindReadOnlyPaths={ROOT}/code:{code}", f"BindPaths={ROOT}/work:/tmp",
-        "ReadWritePaths=/tmp /sys/fs/cgroup/system.slice/" + unit,
         "UMask=0077",
     )
     return ["/usr/bin/systemd-run", "--system", "--quiet", "--wait", "--pipe", "--collect",
             "--unit=" + unit, *["--property=" + p for p in properties],
             "/usr/bin/env", "-i", "LC_ALL=C", "/usr/bin/python3", "-ISB",
-            code + "/oci-workload-lifecycle.py", "--service", unit, str(IDENTITY), str(IDENTITY)]
+            code + "/oci-workload-lifecycle.py", "--service", unit, str(IDENTITY), str(IDENTITY), role, case, peer]
+
+
+POLICY = {"Type": "exec", "ExitType": "main", "KillMode": "process", "Restart": "no",
+          "OOMPolicy": "continue", "CollectMode": "inactive-or-failed", "NotifyAccess": "none",
+          "RemainAfterExit": "no", "SendSIGHUP": "no", "SendSIGKILL": "yes", "KillSignal": "15",
+          "ManagedOOMMemoryPressure": "auto", "FinalKillSignal": "9", "NRestarts": "0", "ControlPID": "0", "WatchdogUSec": "0",
+          "ExecStartPre": "", "ExecStartPost": "", "ExecStop": "", "ExecStopPost": "", "ExecReload": ""}
+
+
+def properties(unit, names):
+    result = subprocess.run(["/usr/bin/systemctl", "--system", "show", "--all",
+                             "--property=" + ",".join(names), "--", unit], cwd="/", env=ENV,
+                            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, timeout=2)
+    require(len(result.stdout) <= 4096, "manager_reply")
+    if result.returncode != 0:
+        return {}
+    return dict(line.split("=", 1) for line in result.stdout.decode("ascii").splitlines())
+
+
+def running_policy(unit, role, case):
+    seconds = runtime(role, case)
+    duration = f"{seconds // 60}min {seconds % 60}s" if seconds >= 60 else f"{seconds}s"
+    expected = {**POLICY, "Id": unit, "RuntimeMaxUSec": duration, "ActiveState": "active",
+                "SubState": "running", "ControlGroup": "/system.slice/" + unit}
+    expected["Delegate"] = "yes" if role == "execution" else "no"
+    if role == "recovery":
+        expected["ProtectControlGroups"] = "yes"
+    deadline = time.monotonic() + 5
+    while True:
+        state = properties(unit, [*expected, "MainPID", "InvocationID"])
+        if state.get("SubState") == "running":
+            break
+        require(time.monotonic() < deadline, "manager_start_deadline")
+        time.sleep(0.025)
+    # v255 emits no row for an empty Exec command array, even with --all.
+    require(all(state.get(k, "" if k.startswith("Exec") else None) == v for k, v in expected.items())
+            and re.fullmatch("[1-9][0-9]{0,9}", state["MainPID"])
+            and re.fullmatch("[0-9a-f]{32}", state["InvocationID"]), "manager_policy")
+    return state
+
+
+def receive(channel, expected, deadline):
+    remaining = deadline - time.monotonic()
+    require(remaining > 0, "preparation_deadline")
+    channel.settimeout(remaining)
+    require(channel.recv(2) == expected, "recovery_protocol")
+
+
+def fresh_unit():
+    name = "preflight-" + uuid.uuid4().hex + ".service"
+    require(scope_absent(Path("/sys/fs/cgroup/system.slice") / name), "unit_collision")
+    return name
+
+
+class Attempt:
+    """The privileged client holds only a fixed fault script and unit observations."""
+
+    def __init__(self, stack, unit, case):
+        self.case = case
+        self.unit = unit
+        self.units = [unit]
+        self.deadline = time.monotonic() + (160 if case == "baseline" else 40)
+        self.clients = []
+        def pair():
+            return tuple(stack.enter_context(s) for s in socket.socketpair(type=socket.SOCK_SEQPACKET))
+
+        self.execution, peer = pair()
+        def launch(name, endpoint, role):
+            command = unit_command(name, role, case, unit)
+            client = subprocess.Popen(command, cwd="/", env=ENV, stdin=endpoint, stderr=subprocess.DEVNULL)
+            self.clients.append(client)
+            return running_policy(name, role, case)
+
+        bootstrap, service_end = pair()
+        self.state = launch(unit, service_end, "execution")
+        service_end.close()
+        require(bootstrap.sendmsg([b"I"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS,
+                                           array.array("i", [self.execution.fileno()]))]) == 1,
+                "execution_binding")
+        bootstrap.close()
+        if case != "channel_loss":
+            self.execution.close()
+        if case == "refusal":
+            # recv discards ancillary rights. Preparation never uses a cgroup
+            # handle. With no recovery process, EOF must refuse the first fork.
+            receive(peer, b"B", self.deadline)
+            peer.close()
+            return
+        self.control, service_end = pair()
+        holder = fresh_unit()
+        self.units.append(holder)
+        recovery = launch(holder, service_end, "recovery")
+        require(self.state["InvocationID"] != recovery["InvocationID"], "service_lifetimes")
+        service_end.close()
+        binding = self.state["MainPID"].encode("ascii")
+        require(self.control.sendmsg([binding], [(socket.SOL_SOCKET, socket.SCM_RIGHTS,
+                                                array.array("i", [peer.fileno()]))]) == len(binding),
+                "recovery_binding")
+        peer.close()
+        print(f"{case}_manager_policy=process_main_no_restart_oom_continue", flush=True)
+
+    def live(self):
+        receive(self.control, b"L", self.deadline)
+
+    def fault(self):
+        # This is the only explicit stop. Its name was generated here, and
+        # the same active invocation is still held at the verified barrier.
+        require(running_policy(self.unit, "execution", self.case) == self.state, "execution_changed")
+        self.control.sendall(b"F")
+        if self.case == "stop":
+            subprocess.run(["/usr/bin/systemctl", "--system", "stop", self.unit], cwd="/", env=ENV,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           check=True, timeout=4)
+        elif self.case == "channel_loss":
+            self.execution.shutdown(socket.SHUT_RDWR)
+        receive(self.control, b"T", self.deadline)
+        result = {"stop": "success", "expiry": "timeout"}.get(self.case, "signal")
+        sig = "15" if self.case in ("stop", "expiry") else "9"
+        expected = {"InvocationID": self.state["InvocationID"], "Result": result,
+                    "ExecMainCode": "2", "ExecMainStatus": sig, "NRestarts": "0",
+                    "ActiveState": "inactive" if result == "success" else "failed"}
+        # Main pidfd readability may precede PID 1's SIGCHLD dispatch.
+        until = min(self.deadline, time.monotonic() + 2)
+        while properties(self.unit, expected) != expected:
+            require(time.monotonic() < until, "manager_transition")
+            time.sleep(0.02)
+        print(f"{self.case}_manager_result={result} signal={sig}", flush=True)
+        self.control.sendall(b"A")
+
+    def finish(self):
+        if self.case != "refusal":
+            receive(self.control, b"R", self.deadline)
+        codes = [client.wait(timeout=max(0, self.deadline - time.monotonic())) for client in self.clients]
+        if self.case == "refusal":
+            require(codes == [78], "refusal_disposition")
+        else:
+            success = self.case in ("baseline", "canary", "stop")
+            require(codes[1] == 0 and (codes[0] == 0) == success, "service_incomplete")
+        for unit in self.units:
+            until = min(self.deadline, time.monotonic() + 3)
+            while not scope_absent(Path("/sys/fs/cgroup/system.slice") / unit):
+                require(time.monotonic() < until, "service_scope_retained")
+                time.sleep(0.02)
+        print(f"{self.case}_service_evidence=passed", flush=True)
+
+
+def check_oom_ancestors():
+    # oomd selects leaves or memory.oom.group subtrees. A zero-swap
+    # service cannot meet its swap-usage threshold. Exclude pressure
+    # selection from either ancestor and a grouped system.slice.
+    for name in ("-.slice", "system.slice"):
+        require(properties(name, ("Id", "ManagedOOMMemoryPressure"))
+                == {"Id": name, "ManagedOOMMemoryPressure": "auto"}, "ancestor_oom_pressure")
+    require(Path("/sys/fs/cgroup/system.slice/memory.oom.group").read_bytes() == b"0\n",
+            "ancestor_oom_group")
 
 
 def run_service(unit):
-    command = unit_command(unit)
-    # Inherit only the write end of the workflow's diagnostic pipe. The system
-    # manager owns the deadline if the waiting client or preparation process dies.
-    client = subprocess.Popen(command, cwd="/", env=ENV, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    code = client.wait(timeout=160)
-    print("service_returncode=" + str(code), flush=True)
-    require(code == 0, "service_incomplete")
+    # Each attempt has independent units and channels. Only the canary and
+    # main-loss fault overlap. A lost client cannot extend a holder's deadline.
+    check_oom_ancestors()
+    with ExitStack() as stack:
+        Attempt(stack, unit, "baseline").finish()
+    with ExitStack() as stack:
+        Attempt(stack, fresh_unit(), "refusal").finish()
+    with ExitStack() as stack:
+        sibling = Attempt(stack, fresh_unit(), "canary")
+        lost = Attempt(stack, fresh_unit(), "main_loss")
+        sibling.live()
+        lost.live()
+        lost.fault()
+        lost.finish()
+        sibling.control.sendall(b"C")
+        sibling.finish()
+    for case in ("before_release", "stop", "expiry", "channel_loss", "deadline", "interrupted_cleanup"):
+        with ExitStack() as stack:
+            attempt = Attempt(stack, fresh_unit(), case)
+            attempt.live()
+            attempt.fault()
+            attempt.finish()
 
 
 def scope_absent(scope):

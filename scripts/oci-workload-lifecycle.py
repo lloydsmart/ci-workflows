@@ -23,6 +23,7 @@ import oci_fixture_formats as formats
 import oci_fixture_helper as helper
 import oci_fixture_observer as evidence
 import oci_fixture_owner as owner
+import oci_fixture_recovery as recovery
 import oci_fixture_supervision as supervision
 import oci_fixture_qualification as qualification
 
@@ -431,11 +432,11 @@ def service_identity(uid, gid):
             and status["NoNewPrivs"].strip() == "1")
 
 
-def service_inputs(uid):
+def service_inputs(uid, private_fd=None):
     require(dict(os.environ) == {"LC_ALL": "C"} and HERE.parent == Path("/run/ci-oci-code"))
     require(all(os.path.samestat(os.fstat(fd), os.stat("/dev/null")) for fd in (0, 2))
             and stat.S_ISFIFO(os.fstat(1).st_mode))
-    require(all(int(n) <= 2 or not os.path.exists("/proc/self/fd/" + n) for n in os.listdir("/proc/self/fd")))
+    require(all(int(n) <= 2 or int(n) == private_fd or not os.path.exists("/proc/self/fd/" + n) for n in os.listdir("/proc/self/fd")))
     scratch = Path("/tmp").lstat()
     require(scratch.st_uid == scratch.st_gid == uid and stat.S_IMODE(scratch.st_mode) == 0o700
             and stat.S_ISDIR(scratch.st_mode))
@@ -447,47 +448,99 @@ def service_inputs(uid):
         raise Observation("service_manager_channel")
 
 
-def service_domain(unit):
-    domain = pf.domain(unit)
-    require(domain == owner.CGROUP / "system.slice" / unit and domain.stat().st_uid == os.getuid())
-    require({"cpu", "memory", "pids"} <= set(pf.read(domain / "cgroup.controllers").split()))
+def service_domain(unit, role="execution"):
+    domain = owner.CGROUP / "system.slice" / unit
+    if role == "execution":
+        require(pf.domain(unit) == domain and domain.stat().st_uid == os.getuid())
+        require({"cpu", "memory", "pids"} <= set(pf.read(domain / "cgroup.controllers").split()))
+    else:
+        require(owner.membership("self") == f"/system.slice/{unit}" and domain.stat().st_uid == 0
+                and pf.mounted(str(owner.CGROUP), "cgroup2") and os.statvfs(domain).f_flag & os.ST_RDONLY)
     ceilings = {"cpu.max": "75000 100000", "memory.max": "201326592", "memory.swap.max": "0", "pids.max": "40"}
     require(all(pf.read(domain / key) == value for key, value in ceilings.items()))
     return domain
 
 
-def service(unit, uid, gid):
-    deadline = time.monotonic() + 135  # Retain margin inside the existing 140 s unit.
-    control("service_identity", service_identity, uid, gid)
-    control("service_inputs", service_inputs, uid)
-    domain = control("delegated_service", service_domain, unit)
+def baseline(domain, ready):
+    deadline = time.monotonic() + 135
     with ExitStack() as stack:
         host = control("original_host_registry", formats.host_registry, stack)
         try:
             control("host_handler_exclusion", formats.exclude_fixture_handlers, host, previous["marker_elf"](), helper.helper_elf())
+            ready()
             candidate.verify_candidate()
             record("fixture_candidate", "crun_" + candidate.FILES[candidate.RUNTIME][1])
             record("fixture_candidate_sha256", candidate.FILES[candidate.RUNTIME][2])
             for case in ("creator_failure", "creator_timeout"):
+                ready()
                 control(case + "_recovery", owner.rehearse_fault, domain, case)
             for refusal in (True, False):
+                ready()
                 checked_case(domain, host, refusal)
             for case in (*qualification.CASES, "coordinator_loss", "interrupted_create"):
                 require(time.monotonic() + 20 < deadline)
+                ready()
                 control(case + "_qualification", qualification.qualify_one, Container, domain, host, record, case)
             require(time.monotonic() + 48 < deadline)
+            ready()
             control("owner_loss_sibling_recovery", qualification.recovery_pair, Container, domain, host, record)
         finally:
             control("host_registry_unchanged", host.verify_unchanged)
     record("fixture_lifecycle", "passed")
 
 
+def service(unit, uid, gid, role="execution", case="baseline", peer_unit=None):
+    control("service_identity", service_identity, uid, gid)
+    require(case in recovery.CASES and role in ("execution", "recovery") and os.getppid() == 1)
+    # systemd-run --pipe conveys one private endpoint as stdin. Restore null
+    # stdin before any child exists. Only the trusted main keeps this endpoint.
+    with socket.socket(fileno=os.dup(0)) as channel, open("/dev/null", "rb") as null:
+        os.dup2(null.fileno(), 0)
+        null.close()
+        require(channel.family == socket.AF_UNIX and channel.type == socket.SOCK_SEQPACKET)
+        control("service_inputs", service_inputs, uid, channel.fileno())
+        domain = control("delegated_service" if role == "execution" else "recovery_service", service_domain, unit, role)
+        if role == "recovery":
+            return control(case + "_holder", recovery.recovery, channel, peer_unit, case, record)
+
+        def workload(attempt, report):
+            if case == "baseline":
+                return baseline(attempt, lambda: recovery.require_holder(private))
+            # The baseline established package ownership on this same VM.
+            # Rehash all admitted files and verify this service's live attachment.
+            recovery.require_holder(private)
+            candidate.verify_files()
+            candidate.policy()
+            candidate.live_attachment()
+            with ExitStack() as stack:
+                host = formats.host_registry(stack)
+                formats.exclude_fixture_handlers(host, previous["marker_elf"](), helper.helper_elf())
+
+                def worker(membership, members):
+                    return qualification.fixed_worker(
+                        Container, Path("/tmp") / unit, case, membership, members, host,
+                        lambda key, value: record("outer_" + key, value),
+                        outer=lambda marker, fd: recovery.live_barrier(report, marker, fd))
+
+                recovery.require_holder(private)
+                result = owner.run_trial(attempt, worker, timeout=12)
+                require(case == "canary" and result.status == "exited" and result.exit_code == 0)
+                host.verify_unchanged()
+
+        with ExitStack() as setup:
+            marker, (fd,) = recovery.packet(setup, channel, recovery.until(10), 1)
+            require(marker == b"I")
+            private = socket.socket(fileno=os.dup(fd))
+        with private:
+            channel.close()
+            return control(case + "_execution", recovery.execution, private, domain, case, workload)
+
+
 def main():
     os.umask(0o077)
     os.chdir("/")
-    require(len(sys.argv) == 5 and sys.argv[1] == "--service")
-    service(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
-    return 0
+    require(len(sys.argv) == 8 and sys.argv[1] == "--service")
+    return service(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), *sys.argv[5:])
 
 
 if __name__ == "__main__":

@@ -167,7 +167,7 @@ class Preparation(unittest.TestCase):
             self.assertIn(option, cmd)
         for setting in ("User=ci-oci-fixture", "Group=ci-oci-fixture", "SupplementaryGroups=",
                         "NoNewPrivileges=yes", "CapabilityBoundingSet=", "AmbientCapabilities=",
-                        "Delegate=cpu memory pids", "DelegateSubgroup=monitor", "KillMode=control-group",
+                        "Delegate=cpu memory pids", "DelegateSubgroup=monitor", "KillMode=process",
                         "CPUQuota=75%", "MemoryMax=192M", "MemorySwapMax=0", "TasksMax=40",
                         "RuntimeMaxSec=140s", "TimeoutStartSec=10s", "TimeoutStopSec=3s", "PrivateNetwork=yes",
                         "ProtectHome=yes", "TemporaryFileSystem=/run:ro /var/tmp:ro",
@@ -176,7 +176,8 @@ class Preparation(unittest.TestCase):
             self.assertIn("--property=" + setting, cmd)
         self.assertEqual(cmd[cmd.index("/usr/bin/env"):],
                          ["/usr/bin/env", "-i", "LC_ALL=C", "/usr/bin/python3", "-ISB",
-                          "/run/ci-oci-code/oci-workload-lifecycle.py", "--service", "trial.service", "61001", "61001"])
+                          "/run/ci-oci-code/oci-workload-lifecycle.py", "--service", "trial.service", "61001", "61001",
+                          "execution", "baseline", "-"])
 
     def test_partial_preparation_and_teardown_retain_resources(self):
         for fault in ("account", "collision", "ownership", "service", "collection", "busy",

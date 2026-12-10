@@ -53,10 +53,12 @@ def send_term(leaderfd):
     signal.pidfd_send_signal(leaderfd, signal.SIGTERM)
 
 
-def fixed_worker(container_type, base, case, membership, members, host, record, rendezvous=None, counter_fd=None):
+def fixed_worker(container_type, base, case, membership, members, host, record, rendezvous=None, counter_fd=None, outer=None):
     supervision.adopt()
     started = time.monotonic_ns()
     load = "streams" if case in STREAM_CASES or case in ("cancel_before", "owner_loss", "canary") else case
+    if outer is not None:
+        load = "streams"
     if case == "timeout":
         load = "cancel"
     if case in ("interrupted_create", "coordinator_loss"):
@@ -79,7 +81,7 @@ def fixed_worker(container_type, base, case, membership, members, host, record, 
         trial.bind_created(stack, membership, members)
         if case == "coordinator_loss":
             os._exit(43)  # The bound init remains held in crun create.
-        if case == "canary":
+        if case == "canary" and outer is None:
             rendezvous()  # The sibling must start and finish after recovery.
         trial.start_helper()
         registry = trial.verify(stack, host)
@@ -109,15 +111,22 @@ def fixed_worker(container_type, base, case, membership, members, host, record, 
             capture.drain(100)
             check(not capture.open and capture.observed == [0, 0], "refusal_output")
             return 0
+        if outer is not None and case in ("canary", "before_release"):
+            outer(b"S" if case == "canary" else b"P", trial.pidfd)
         supervision.arm(trial.pid, trial.pidfd)
         def pressure():
             return counter(os.pread(counter_fd, 4097, 0), PRESSURE[case][1])
         before = pressure() if counter_fd is not None else None
         began = time.monotonic_ns()
         trial.release_payload()
+        on_exec = None
+        if outer is not None and case not in ("before_release", "canary"):
+            on_exec = lambda fd: outer(b"E", fd)
+        elif case == "owner_loss":
+            on_exec = lambda _: rendezvous()
         result = supervision.collect(trial.pid, trial.pidfd, trial.target_stat, capture, time.monotonic() + 6,
                                      descendants=lambda leader: occupants() - expected_members - {leader},
-                                     at_exec=rendezvous if case == "owner_loss" else None,
+                                     at_exec=on_exec,
                                      ready=send_term if case == "term" else None,
                                      cancel=case == "cancel", runtime=0.6 if case == "timeout" else 5,
                                      expected=(b"data", b"data") if load == "streams" else (b"", b""))
