@@ -18,7 +18,7 @@ Use `create` to hold the native workload before execution. Verify membership, li
 
 ## Rationale
 
-The OCI split gives the host a defined point to refuse release. The kernel supplies descendant containment and resource controls. An existing user manager can delegate those controls and outlive a disconnected caller. Together these avoid a permanent project daemon, a privileged container socket and a mandatory image distribution. The managed WSL session demonstrated read-only input, namespace separation and bounded scratch. It lacked writable delegation and access to the manager. Standard GitHub-hosted Ubuntu and an ordinary interactive Linux account still require direct tests. [Host evidence and hosted probe](../architecture/execution-isolation-hosts.md)
+The OCI split gives the host a defined point to refuse release. The kernel supplies descendant containment and resource controls. An existing user manager can delegate those controls and outlive a disconnected caller. Together these avoid a permanent project daemon, a privileged container socket and a mandatory image distribution. The managed WSL session demonstrated read-only input, namespace separation and bounded scratch. It lacked writable delegation and access to the manager. The subsequent PR #12 screen established delegation on standard GitHub-hosted Ubuntu and in an ordinary WSL login. The runtime-specific barrier, executable-format boundary and cleanup of a live workload still require direct evidence. [Host evidence and hosted probe](../architecture/execution-isolation-hosts.md)
 
 ## Consequences
 

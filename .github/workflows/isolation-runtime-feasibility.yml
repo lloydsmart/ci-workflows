@@ -1,0 +1,51 @@
+name: Isolation runtime feasibility
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Inspect the installed runtime and rehearse empty cgroup cleanup
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$GITHUB_REPOSITORY" != lloydsmart/ci-workflows || "$GITHUB_REF" != refs/heads/main ||
+                ! "$GITHUB_WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ || "$GITHUB_WORKFLOW_SHA" != "$GITHUB_SHA" ]]; then
+            echo 'workflow_revision=failed'
+            exit 1
+          fi
+          if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${RUNNER_ARCH:-}" != X64 ||
+                ! "${ImageOS:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ||
+                ! "${ImageVersion:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ||
+                ! "$GITHUB_RUN_ID" =~ ^[0-9]{1,24}$ || ! "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]{1,10}$ ]]; then
+            echo 'runner_identity=unavailable'
+            exit 1
+          fi
+          printf 'workflow_sha=%s\nrun_id=%s\nattempt=%s\nimage=%s\nimage_version=%s\n' \
+            "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ImageOS" "$ImageVersion"
+          probe_dir=$(mktemp -d "$RUNNER_TEMP/runtime-feasibility.XXXXXXXX")
+          trap 'rm -f -- "$probe_dir/isolation-preflight.py" "$probe_dir/isolation-runtime-feasibility.py" && rmdir -- "$probe_dir"' EXIT
+          cd "$probe_dir"
+          fetch_probe() {
+            local file=$1 digest=$2
+            local url="https://raw.githubusercontent.com/lloydsmart/ci-workflows/$GITHUB_WORKFLOW_SHA/scripts/$file"
+            if ! /usr/bin/env -i /usr/bin/curl -q --fail --silent --proto '=https' --max-time 15 \
+              --max-filesize 32768 --output "$file" "$url"; then
+              echo 'probe_source=unavailable'
+              exit 1
+            fi
+            if ! printf '%s  %s\n' "$digest" "$file" | /usr/bin/sha256sum --check --strict --status; then
+              echo 'probe_source=failed'
+              exit 1
+            fi
+            printf 'source=%s sha256=%s\n' "$file" "$digest"
+          }
+          fetch_probe isolation-preflight.py 48fa228355dd7eadd4eebca458aec1da6cc859ad76c15a480856e0b4d5160cdf
+          fetch_probe isolation-runtime-feasibility.py d669478e344641653cd40e8618cab29b6c664b7d9cc407fa30f49b1b2ecdbfba
+          /usr/bin/env -i /usr/bin/python3 -I "$probe_dir/isolation-runtime-feasibility.py"

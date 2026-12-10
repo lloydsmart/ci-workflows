@@ -5,7 +5,7 @@
 | Investigation | Result |
 | --- | --- |
 | [Mechanisms, advisories and licences](execution-isolation-mechanisms.md) | runc supplies the release boundary and direct native exec. systemd can delegate the domain. A trusted monitor must still retain the workload identity, native wait status and private pipes. |
-| [Local measurements and hosted probe](execution-isolation-hosts.md) | The managed WSL session demonstrated namespace creation, a read-only input and scratch byte and inode limits. The user bus was inaccessible and the cgroup mount read-only. Neither an ordinary login nor the standard hosted job has demonstrated the complete profile. |
+| [Local measurements and hosted probe](execution-isolation-hosts.md) | An ordinary WSL login and the hosted runner configured limits in delegated cgroups. Generic namespace checks passed on WSL and failed on the runner. Both had enabled executable-format handlers. [Runtime-specific evidence and stopping point](isolation-runtime-feasibility.md) |
 | [Homelab and the ten capability declarations](execution-isolation-capabilities.md) | A small native root suffices for a single-file tool trial. Full-history scanning needs independently identified refs and objects plus Git. Interpreters, helper binaries and contextual configuration need explicit runtime and input manifests. |
 
 ## Trust and admission
