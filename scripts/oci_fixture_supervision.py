@@ -138,7 +138,7 @@ def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2,
                               "exec_identity")
                         executed = True
                         if at_exec is not None:
-                            at_exec()
+                            at_exec(leaderfd)
                         trace(CONT, leader)
                     elif os.WIFSTOPPED(raw):
                         sig = os.WSTOPSIG(raw)

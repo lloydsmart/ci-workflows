@@ -32,13 +32,46 @@ The worker deadline is 12 seconds per trial. Normal payload observation gets fiv
 
 The job records setup time through boundary verification, release-to-completion time, counts of accepted output bytes, logical backing-file bytes at the barrier, peak cgroup memory and the relevant controller deltas. The aggregate backing-file check is 1 MiB at that sample. The scratch trial also measures its high-water occupancy. A sampled bundle size cannot establish the peak disk usage of arbitrary runtime materialisation. The empty host registry comparison and preparation teardown still run at their original boundaries. [Finite native load sources](../../scripts/oci-supervision-probe.S) · [Kernel controller accounting](https://docs.kernel.org/admin-guide/cgroup-v2.html)
 
+## PR #20 hosted completion
+
+Run `48665628588`, job `149577867283`, attempt 1 executed merge revision `9402140637c0a5aa3feab9982e434cc8c9ddfe6c` on Ubuntu image `20261129.29.1`, kernel `7.0.0-1018-aws` and system manager `255.4-1ubuntu8.19`. All twelve logged SHA-256 values match the source blobs at that revision. The job passed the PR #19 lifecycle, the runtime attachment and mapping checks for packaged crun `1.14.1-1`, and each PR #20 qualification. The package queries took 66 ms for status and 5,528 ms for ownership. Foundation, documentation and workflow validation, and the secret scan passed in post-merge Bootstrap run `48665562830`. [Hosted job](https://github.com/lloydsmart/ci-workflows/actions/runs/48665628588/job/149577867283) · [Bootstrap CI](https://github.com/lloydsmart/ci-workflows/actions/runs/48665562830)
+
+| Trial | Setup ms | Execution ms | Accepted stdout bytes | Accepted stderr bytes | Bundle bytes at barrier | Peak cgroup bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `streams` | 33 | 6 | 4 | 4 | 8650 | 6078464 |
+| `stdout_limit` | 15 | 7 | 0 | 0 | 8650 | 5648384 |
+| `stderr_limit` | 15 | 7 | 4 | 0 | 8650 | 6107136 |
+| `combined_limit` | 15 | 7 | 4 | 0 | 8650 | 5554176 |
+| `nonzero` | 15 | 7 | 0 | 0 | 8637 | 5914624 |
+| `same_status` | 15 | 7 | 0 | 0 | 8637 | 5275648 |
+| `signalled` | 15 | 156 | 0 | 0 | 8632 | 5545984 |
+| `term` | 16 | 9 | 4 | 0 | 8642 | 5607424 |
+| `bad_format` | 15 | 5 | 0 | 0 | 8644 | 5595136 |
+| `missing_loader` | 15 | 5 | 0 | 0 | 8668 | 5591040 |
+| `descendant` | 15 | 313 | 0 | 0 | 8658 | 5943296 |
+| `cancel_before` | 17 | — | — | — | 8650 | 6123520 |
+| `cancel` | 15 | 262 | 4 | 0 | 8672 | 5562368 |
+| `timeout` | 17 | 856 | 4 | 0 | 8672 | 5849088 |
+| `cpu` | 16 | 361 | 0 | 0 | 8640 | 5308416 |
+| `tasks` | 17 | 2011 | 0 | 0 | 8691 | 5574656 |
+| `scratch` | 17 | 7 | 0 | 0 | 8831 | 5570560 |
+| `memory` | 15 | 37 | 0 | 0 | 8688 | 100663296 |
+| `coordinator_loss` | — | — | — | — | — | 5160960 |
+| `interrupted_create` | — | — | — | — | — | 3670016 |
+| `owner_loss` | 16 | — | — | — | 8650 | — |
+| `canary` | 26 | 7 | 4 | 4 | 8650 | — |
+
+A dash means the job emitted no measurement for that phase. The stream controls reached independent EOF and the three overflows invalidated capture. The native waits distinguished exit 143, exit 121, SIGILL and SIGTERM. The two refused execs identified `ENOEXEC` and the missing ELF interpreter. The retained-stdout child survived leader exit and required forced cleanup. The job observed cancellation on either side of release and a distinct 600 ms workload timeout. Bundle bytes measure logical size at the barrier. [Qualification at the tested revision](https://github.com/lloydsmart/ci-workflows/blob/9402140637c0a5aa3feab9982e434cc8c9ddfe6c/scripts/oci_fixture_qualification.py)
+
+The CPU throttling count rose by 3. The local OOM-kill count rose by 1 at the 100,663,296-byte memory ceiling. Swap usage read zero after each individually measured trial. The task-limit count rose by 1 under the 20-task limit. The 32,768-byte, 16-inode scratch filesystem reached zero free blocks and inodes. Interrupted create and coordinator loss each left a populated original leaf for recovery. After the first primary died, its sibling completed with four bytes on each pipe. The original leaves retired, the host registry comparison passed, the service returned zero and preparation verified teardown. [Hosted observations](https://github.com/lloydsmart/ci-workflows/actions/runs/48665628588/job/149577867283)
+
 ## Loss of the cleanup owner
 
 The published runner-image SBOM identifies the Ubuntu systemd package as `255.4-1ubuntu8.19`. The earlier prerequisite job on the same image reported manager version `255.4-1ubuntu8.19` from the user manager. The updated dispatch also checks the running **system** manager before privileged preparation. Review used the Ubuntu source manifest, its original tarball and the applied distribution patch set. In `src/core/unit.c`, `unit_kill_context` passes `CGROUP_IGNORE_SELF` and a PID exclusion set to `cg_kill_recursive`. These arguments exclude the atomic cgroup-kill branch in `src/basic/cgroup-util.c`. The enumeration path reads a numeric member and then acquires a PID reference. In `src/basic/pidref.c`, unsupported, permission and resource errors can leave that reference without a descriptor and `pidref_kill` can call numeric `kill`. Even successful acquisition follows the membership read. The service name and stop policy therefore supply insufficient evidence of original-object targeting. [Image release and SBOM](https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29) · [Ubuntu source manifest](https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_255.4-1ubuntu8.19.dsc) · [Prerequisite job](https://github.com/lloydsmart/ci-workflows/actions/runs/48549791359/job/149163429169)
 
 The recovery trial opens two distinct empty scopes before forking either primary owner. The unprivileged service retains the original controls for both. Each primary drops unrelated descriptors, waits for admission, then places its worker in its own leaf. With one payload held in its verified kernel exec stop and its sibling held at create, the service kills the first primary by pidfd and verifies its signal death. It requires the original leaf to be populated, forces and observes emptiness through the retained descriptors, then allows the sibling to start its helper, verify, release and complete. The trial passes only after both original scopes retire. PR #19's recovery from creator failure did not exercise this ownership transition. [Recovery experiment](../../scripts/oci_fixture_qualification.py) · [Descriptor-bound cleanup](../../scripts/oci_fixture_owner.py)
 
-**Open architecture decision.** This correction covers loss of a primary while the service survives. Abrupt loss of the outer service, simultaneous loss of both holders, or manager shutdown during live work still needs an ordering guarantee. One option for owner review is a descriptor holder outside the failing service lifetime with an enforceable opportunity to empty the original scopes before manager signalling. That changes lifetime and supervision responsibilities. The current privilege approval covers the in-service synthetic trial. Production admission remains blocked. [Architecture overview](README.md#open-implementation-questions)
+PR #20 demonstrated this in-service recovery. The owner subsequently authorised a separate unprivileged holder for the enclosing service. The next dispatch tests the reviewed process-only shutdown policy, the independent deadline, the manager transition while the workload remains live, and retirement of the held original domain. [Outer-service recovery](oci-independent-recovery.md)
 
 ## Prerequisites for local negative exec tests
 
@@ -53,4 +86,5 @@ A missing or inaccessible registry, an unmounted registry directory or denied lo
 | Actual hosted PR #19 attempt | All nine pins, dedicated preparation and delegation, crun admission, creator faults, refusal and released controls, effective isolation, original-leaf cleanup and teardown passed. [Hosted job](https://github.com/lloydsmart/ci-workflows/actions/runs/48622145208/job/149423031961) |
 | Local native | An ordinary user's child ran the actual post-release gate instructions and final filter, with a local pipe providing the release. The observer distinguished success, exit 143, SIGTERM, SIGILL, exit 121, `ENOEXEC` and missing loader. Both pipe limits and combined overflow ran against real pipes. One success sample used a 284-byte target, 2.345 ms from local spawn to release/collection and 8.045 ms for execution and capture of four bytes per stream. These timings cover the local hand-off only. [Native fixtures](../../tests/test_oci_fixture_supervision.py) |
 | Synthetic or mocked | Source-to-ELF correspondence, dispatch guards, substituted kernel records, descriptor ownership and cleanup ordering have regression tests. A recovery test kills a real unprivileged primary and waits for its sibling using modelled cgroup files. [Observer tests](../../tests/test_oci_fixture_observer.py) · [Owner tests](../../tests/test_oci_fixture_owner.py) · [Recovery test](../../tests/test_oci_fixture_supervision.py) |
-| Next owner dispatch | The new supervision cases, permission to trace and inspect the released image under the actual hosted policy, resource counters, original-subtree recovery under load, real interrupted create, primary-owner loss and sibling completion all await the same-attempt hosted records. The ordinary WSL login also remains unqualified for OCI. [Host profiles](execution-isolation-hosts.md) |
+| Actual hosted PR #20 attempt | The full supervision and primary-owner suite passed on the reviewed AWS kernel. [Measurements](#pr-20-hosted-completion) |
+| Next owner dispatch | The independent holder and outer-service shutdown contract await hosted qualification. The ordinary WSL login also remains unqualified for OCI. [Fault and evidence contract](oci-independent-recovery.md) · [Host profiles](execution-isolation-hosts.md) |
