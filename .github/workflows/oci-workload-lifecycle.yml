@@ -17,12 +17,13 @@ jobs:
           umask 077
           if [[ "$GITHUB_REPOSITORY" != lloydsmart/ci-workflows || "$GITHUB_REF" != refs/heads/main ||
                 "$GITHUB_ACTOR" != lloydsmart || "$GITHUB_TRIGGERING_ACTOR" != lloydsmart ||
+                "${GITHUB_WORKFLOW_REF:-}" != lloydsmart/ci-workflows/.github/workflows/oci-workload-lifecycle.yml@refs/heads/main ||
                 "$GITHUB_EVENT_NAME" != workflow_dispatch || ! "$GITHUB_WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ || "$GITHUB_WORKFLOW_SHA" != "$GITHUB_SHA" ]]; then
             echo 'workflow_revision=failed'
             exit 1
           fi
           if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${RUNNER_ARCH:-}" != X64 ||
-                "${ImageOS:-}" != ubuntu24 ||
+                "${RUNNER_OS:-}" != Linux || "${ImageOS:-}" != ubuntu24 ||
                 ! "${ImageVersion:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ||
                 ! "$GITHUB_RUN_ID" =~ ^[0-9]{1,24}$ || ! "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]{1,10}$ ]]; then
             echo 'runner_identity=unavailable'
@@ -31,9 +32,14 @@ jobs:
           printf 'workflow_sha=%s\nrun_id=%s\nattempt=%s\nimage=%s\nimage_version=%s\n' \
             "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ImageOS" "$ImageVersion"
           printf 'kernel=%s\n' "$(/usr/bin/uname -r)"
+          case "$(/usr/bin/uname -r)" in
+            7.0.0-1018-aws|7.0.0-1020-azure) ;;
+            *) echo 'runner_kernel=unreviewed'; exit 1 ;;
+          esac
           probe_dir=$(mktemp -d "$RUNNER_TEMP/oci-lifecycle.XXXXXXXX")
           trap 'rm -f -- "$probe_dir"/*.py && rmdir -- "$probe_dir"' EXIT
           cd "$probe_dir"
+          pins=()
           fetch_probe() {
             local file=$1 digest=$2
             local url="https://raw.githubusercontent.com/lloydsmart/ci-workflows/$GITHUB_WORKFLOW_SHA/scripts/$file"
@@ -46,6 +52,7 @@ jobs:
               echo 'probe_source=failed'
               exit 1
             fi
+            pins+=("$file" "$digest")
             printf 'source=%s sha256=%s\n' "$file" "$digest"
           }
           fetch_probe isolation-preflight.py 48fa228355dd7eadd4eebca458aec1da6cc859ad76c15a480856e0b4d5160cdf
@@ -54,6 +61,55 @@ jobs:
           fetch_probe oci_fixture_owner.py fc55ba125f67ef74a36a64ecfddcce2b2cf2bbe8c41ecc00f0506e93f50550a3
           fetch_probe oci_fixture_helper.py ec53146cc388288538b18fa615937c86adf26f74b038f7f9968ef8dd43ba23b5
           fetch_probe oci_fixture_formats.py 3be51811615004e3de2d05c8a8d749155606bc475d635c6593945bd9b2c3aaf8
-          fetch_probe oci_fixture_observer.py 8d38d1db921f6460efca5f47993aed5eca9385a1a4d708905814fce569c860d4
-          fetch_probe oci-workload-lifecycle.py 392d8792357b56ac448b13f1d7be51c797b95651fd3047eb5c2de63677e0668e
-          /usr/bin/env -i /usr/bin/python3 -I -B "$probe_dir/oci-workload-lifecycle.py"
+          fetch_probe oci_fixture_observer.py 3c14828db9f5fd18b42e7d0413bfeaf1ec285584ee50a1f469a0813f53f4ee34
+          fetch_probe oci-workload-lifecycle.py 1efbf805b63c8eefd940c7c370095f8df8b6dee3f683688799f28f776d8d89d1
+          fetch_probe oci_fixture_prepare.py 4af2295ff85f38270025e25f114f01bae1ebfab4f5177377fb43832a80f16dd4
+          # Only the workflow supplies names and pins. Root receives source bytes on stdin.
+          cd /
+          stream_sources() {
+            local i
+            for ((i=0; i<${#pins[@]}; i+=2)); do
+              /usr/bin/cat -- "$probe_dir/${pins[i]}" || return 1
+              printf '\0'
+            done
+          }
+          stream_sources | /usr/bin/env -i /usr/bin/sudo -n -- /usr/bin/env -i /usr/bin/python3 -ISB -c '
+          import hashlib, os, pathlib, stat, sys
+
+          def stage(parent, pins, stream, owner):
+              for path in (*parent.parents, parent):
+                  st = path.lstat()
+                  if not stat.S_ISDIR(st.st_mode) or st.st_uid != owner or st.st_mode & 0o022:
+                      raise ValueError()
+              root = parent / "ci-oci-fixture"
+              root.mkdir(mode=0o700)
+              code = root / "code"
+              code.mkdir(mode=0o700)
+              names = pins[::2]
+              frames = stream.read(len(names) * 32769 + 1).split(b"\0")
+              if len(frames) != len(names) + 1 or frames[-1] or len(set(names)) != len(names):
+                  raise ValueError()
+              for name, digest, data in zip(names, pins[1::2], frames[:-1], strict=True):
+                  if not 0 < len(data) <= 32768 or pathlib.Path(name).name != name:
+                      raise ValueError()
+                  entry = name == "oci_fixture_prepare.py"
+                  path = (root if entry else code) / name
+                  with path.open("x+b") as inp:
+                      inp.write(data)
+                      inp.seek(0)
+                      st = os.fstat(inp.fileno())
+                      if (st.st_uid != owner or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
+                              or not os.path.samestat(st, path.lstat())
+                              or hashlib.file_digest(inp, "sha256").hexdigest() != digest):
+                          raise ValueError()
+                      os.fchmod(inp.fileno(), 0o400 if entry else 0o444)
+              code.chmod(0o555)
+              return root / "oci_fixture_prepare.py"
+
+          try:
+              os.umask(0o077)
+              entry = stage(pathlib.Path("/var/lib"), sys.argv[1:], sys.stdin.buffer, 0)
+              os.execve("/usr/bin/python3", ["python3", "-ISB", str(entry)], {})
+          except (OSError, ValueError):
+              sys.exit("trusted_staging=failed")
+          ' "${pins[@]}" | /usr/bin/cat

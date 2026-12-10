@@ -8,13 +8,11 @@ import resource
 import runpy
 import select
 import shutil
-import signal
 import socket
 import stat
 import subprocess
 import sys
 import tempfile
-import uuid
 
 HERE = Path(__file__).resolve()
 sys.dont_write_bytecode = True
@@ -367,14 +365,17 @@ def checked_case(domain, host, refusal):
                 RuntimeError, subprocess.SubprocessError):
             return 1
 
-    result = control(role + "_supervision", owner.run_trial, domain, worker, timeout=18)
-    record(role + "_original_subtree_cleanup", "passed")
-    # Preserve private bundle/state on the disposable runner if the owner
-    # cannot establish emptiness. The read-back and removal below require it.
-    try:
-        check_result(role, base, result)
-    finally:
-        shutil.rmtree(base)
+    with ExitStack() as stack:
+        original = held_fd(stack, base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        result = control(role + "_supervision", owner.run_trial, domain, worker, timeout=18)
+        record(role + "_original_subtree_cleanup", "passed")
+        require(os.path.samestat(os.fstat(original), base.lstat()))
+        try:
+            check_result(role, base, result)
+        finally:
+            # Only the unprivileged owner walks the bundle, after emptiness and
+            # identity reconciliation. An owner failure leaves it on the VM.
+            shutil.rmtree(base)
 
 
 def check_result(role, base, result):
@@ -388,9 +389,47 @@ def check_result(role, base, result):
                 all((base / name / "output").stat().st_size == 0 for name in ("refusal", "withheld")))
 
 
+def service_identity(uid, gid):
+    require(uid == gid == 61001)
+    status = pf.status()
+    for key, identity, observed in (("Uid", uid, os.getresuid()), ("Gid", gid, os.getresgid())):
+        if observed != (identity,) * 3 or status[key].split() != [str(identity)] * 4:
+            raise Observation("service_" + key.lower())
+    if not set(os.getgroups()) <= {gid} or not set(status["Groups"].split()) <= {str(gid)}:
+        raise Observation("service_supplementary_groups")
+    require(all(int(status[key], 16) == 0 for key in ("CapEff", "CapPrm", "CapAmb", "CapInh", "CapBnd"))
+            and status["NoNewPrivs"].strip() == "1")
+
+
+def service_inputs(uid):
+    require(dict(os.environ) == {"LC_ALL": "C"} and HERE.parent == Path("/run/ci-oci-code"))
+    require(all(os.path.samestat(os.fstat(fd), os.stat("/dev/null")) for fd in (0, 2))
+            and stat.S_ISFIFO(os.fstat(1).st_mode))
+    require(all(int(n) <= 2 or not os.path.exists("/proc/self/fd/" + n) for n in os.listdir("/proc/self/fd")))
+    scratch = Path("/tmp").lstat()
+    require(scratch.st_uid == scratch.st_gid == uid and stat.S_IMODE(scratch.st_mode) == 0o700
+            and stat.S_ISDIR(scratch.st_mode))
+    for name in ("systemd/private", "dbus/system_bus_socket", "docker.sock", "containerd/containerd.sock"):
+        try:
+            (Path("/run") / name).lstat()
+        except FileNotFoundError:
+            continue
+        raise Observation("service_manager_channel")
+
+
+def service_domain(unit):
+    domain = pf.domain(unit)
+    require(domain == owner.CGROUP / "system.slice" / unit and domain.stat().st_uid == os.getuid())
+    require({"cpu", "memory", "pids"} <= set(pf.read(domain / "cgroup.controllers").split()))
+    ceilings = {"cpu.max": "75000 100000", "memory.max": "201326592", "memory.swap.max": "0", "pids.max": "40"}
+    require(all(pf.read(domain / key) == value for key, value in ceilings.items()))
+    return domain
+
+
 def service(unit, uid, gid):
-    control("service_identity", pf.identity, uid, gid)
-    domain = control("delegated_service", pf.domain, unit)
+    control("service_identity", service_identity, uid, gid)
+    control("service_inputs", service_inputs, uid)
+    domain = control("delegated_service", service_domain, unit)
     with ExitStack() as stack:
         host = control("original_host_registry", formats.host_registry, stack)
         try:
@@ -410,29 +449,9 @@ def service(unit, uid, gid):
 def main():
     os.umask(0o077)
     os.chdir("/")
-    if len(sys.argv) == 5 and sys.argv[1] == "--service":
-        service(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
-        return 0
-    require(len(sys.argv) == 1)
-    uid, gid = os.getuid(), os.getgid()
-    pf.identity(uid, gid)
-    if os.uname().release == "6.6.87.2-microsoft-standard-WSL2":
-        record("private_registry_kernel", "unsupported")
-        return 1
-    unit = "preflight-" + uuid.uuid4().hex + ".service"
-    env = {"PATH": "/usr/bin", "LC_ALL": "C", "XDG_RUNTIME_DIR": f"/run/user/{uid}",
-           "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{uid}/bus"}
-    props = ["Type=exec", "Delegate=cpu memory pids", "DelegateSubgroup=monitor",
-             "CPUQuota=75%", "MemoryMax=192M", "MemorySwapMax=0", "TasksMax=40",
-             "RuntimeMaxSec=140s", "TimeoutStartSec=10s", "TimeoutStopSec=3s"]
-    # Manager owns the service deadline independently of this waiting client.
-    cmd = ["/usr/bin/systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect",
-           "--unit=" + unit, *["--property=" + p for p in props], "/usr/bin/env", "-i",
-           "/usr/bin/python3", "-I", str(HERE), "--service", unit, str(uid), str(gid)]
-    signal.alarm(160)
-    result = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    record("service_returncode", str(result.returncode))
-    return result.returncode
+    require(len(sys.argv) == 5 and sys.argv[1] == "--service")
+    service(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+    return 0
 
 
 if __name__ == "__main__":

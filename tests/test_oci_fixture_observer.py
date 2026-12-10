@@ -173,7 +173,11 @@ class KernelObjectTests(unittest.TestCase):
         for data, code in ((status, None), (status.replace(b"CapAmb: 0", b"CapAmb: 1"), "helper_capabilities"),
                            (status.replace(b"Seccomp_filters: 2", b"Seccomp_filters: 1"), "helper_syscall_boundary"),
                            (status + b"CapEff: 0\n", "helper_status_malformed"),
-                           (status.replace(b"Groups:\n", f"Groups: {gid + 1}\n".encode()), "helper_credentials"),
+                           (status.replace(b"Uid: ", b"Uid: 999 "), "helper_uid"),
+                           (status.replace(b"Gid: ", b"Gid: 999 "), "helper_gid"),
+                           (status.replace(b"Groups:\n", f"Groups: {gid + 1}\n".encode()), "helper_supplementary_groups"),
+                           (status.replace(b"Groups:\n", b""), "helper_supplementary_groups"),
+                           (status.replace(b"Groups:\n", f"Groups: {gid}\n".encode()), None),
                            (status.replace(b"NSpid: 123 1", b"NSpid: 123"), "helper_init_identity")):
             with self.subTest(code=code), patch.object(observer, "kernel_record", side_effect=[
                     f"0 {uid} 1\n".encode(), f"0 {gid} 1\n".encode(), data]):
