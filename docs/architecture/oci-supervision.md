@@ -40,6 +40,12 @@ The recovery trial opens two distinct empty scopes before forking either primary
 
 **Open architecture decision.** This correction covers loss of a primary while the service survives. Abrupt loss of the outer service, simultaneous loss of both holders, or manager shutdown during live work still needs an ordering guarantee. One option for owner review is a descriptor holder outside the failing service lifetime with an enforceable opportunity to empty the original scopes before manager signalling. That changes lifetime and supervision responsibilities. The current privilege approval covers the in-service synthetic trial. Production admission remains blocked. [Architecture overview](README.md#open-implementation-questions)
 
+## Prerequisites for local negative exec tests
+
+The independent native test runs the released child in the ordinary host environment. The original test checked the kernel outcome after release but had no prior evidence about the host's handlers or the missing loader. Before releasing either negative case, the test now takes a read-only snapshot of the mounted host `binfmt_misc` registry and applies the reviewed extension, offset, magic and mask checks to the exec name `/proc/self/fd/13` and the header of the held target. This inspection also works on a host with a global registry. For the missing-loader ELF, only `ENOENT` from `lstat` on its single-component absolute interpreter path establishes absence. An existing entry, including a dangling symlink, refuses release. These observations assume a trusted host whose administrator leaves the registry and root directory stable through exec. [Native prerequisites and regression tests](../../tests/test_oci_fixture_supervision.py) · [Executable-format checks](../../scripts/oci_fixture_formats.py)
+
+A missing or inaccessible registry, an unmounted registry directory or denied loader inspection can skip the affected native subtest locally. Bootstrap CI requires the evidence. A matching rule or unrecognised record fails the test. The ordinary success, signal and stream cases run independently. The negative cases still require the original kernel exec and wait observations for their expected failed-exec outcomes. [Native supervision tests](../../tests/test_oci_fixture_supervision.py)
+
 ## Evidence by host
 
 | Evidence | Result |

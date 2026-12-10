@@ -5,6 +5,8 @@ import struct
 from oci_fixture_helper import native_elf
 
 
+MISSING_LOADER = b"/ci-absent-loader"
+
 TEXT = {
     "streams": bytes.fromhex(
         "bf01000000e82c000000bf02000000e82200000031ffb83c0000000f05bf01000000ebf26a006a024889"
@@ -78,7 +80,7 @@ def image(case):
         # Place PT_INTERP before PT_LOAD. The source is held at exec and
         # the absolute interpreter is absent from the verified root.
         data = bytearray(native_elf(TEXT["streams"]))
-        name = b"/ci-absent-loader\0"
+        name = MISSING_LOADER + b"\0"
         data[120:176] = data[64:120]
         struct.pack_into("<IIQQQQQQ", data, 64, 3, 4, len(data), 0, 0, len(name), len(name), 1)
         return bytes(data) + name

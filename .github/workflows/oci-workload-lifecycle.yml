@@ -7,7 +7,7 @@ permissions: {}
 jobs:
   fixture:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Qualify the fixed rootless crun fixture
         working-directory: ${{ runner.temp }}
@@ -70,7 +70,7 @@ jobs:
           fetch_probe oci_fixture_observer.py 673f067d5e8dd0e30cc34b974ea29f4a59ade6c10b02a90864f7fc1ff4445d80
           fetch_probe oci-workload-lifecycle.py b4a4f21068cd25d567e9740e5350a0b45563b4c7cf93d9ec975d3a8f3f50ea63
           fetch_probe oci_fixture_prepare.py 4af2295ff85f38270025e25f114f01bae1ebfab4f5177377fb43832a80f16dd4
-          fetch_probe oci_fixture_loads.py 200031bfa54cf19099b98a6a98ff59dea46b0bd11623e8223692cfbe9bcd42bc
+          fetch_probe oci_fixture_loads.py 98accb993e9de5dfe0b194494432b1acc3152caed0eed45a7e4b411589e89bff
           fetch_probe oci_fixture_supervision.py 6b788bfafaa51ee75d6b37ec119289550e182ca71c5f6146b4a43a078ffd50da
           fetch_probe oci_fixture_qualification.py c2e8bc8e30388ab685e3163490e04ebdbc448f1dad1563c47988a17d9457302a
           # Only the workflow supplies names and pins. Root receives source bytes on stdin.

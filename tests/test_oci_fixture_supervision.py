@@ -12,11 +12,13 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from test_oci_fixture_helper import assemble
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import oci_fixture_formats as formats
 import oci_fixture_helper as helper
 import oci_fixture_loads as loads
 import oci_fixture_supervision as sup
@@ -47,6 +49,80 @@ LOCAL = """
     lea r15, [rip + leader_name]
     jmp released
 """
+
+
+def unavailable(reason):
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        raise AssertionError(reason)
+    raise unittest.SkipTest(reason)
+
+
+def require_negative_exec(case, target):
+    if case == "missing_loader":
+        # One absolute component. lstat also detects a dangling symlink.
+        try:
+            os.lstat(loads.MISSING_LOADER)
+        except FileNotFoundError:
+            pass
+        except PermissionError:
+            unavailable("cannot inspect the fixture interpreter path")
+        else:
+            raise AssertionError("fixture interpreter path is occupied")
+
+    # Check the bytes held for execve and the name passed by the gate. The
+    # native hand-off uses the ordinary host registry, including on WSL.
+    try:
+        directory = os.open(formats.HOST, formats.DIR | os.O_NOFOLLOW)
+        try:
+            records = formats.snapshot(directory)
+        finally:
+            os.close(directory)
+    except (FileNotFoundError, PermissionError, NotADirectoryError):
+        unavailable("host binfmt_misc registry is unavailable")
+    except formats.FormatError as error:
+        if str(error) == "registry_filesystem":
+            unavailable("host binfmt_misc registry is not mounted")
+        raise
+    formats.exclude_host_match(records, {b"/proc/self/fd/13": os.pread(target, 256, 0)})
+
+
+class NegativeExecPrerequisites(unittest.TestCase):
+    def test_registered_match_and_unrecognised_rule_refuse_exec(self):
+        prefix = b"enabled\ninterpreter /fixture\nflags: F\n"
+        with tempfile.TemporaryFile() as target, tempfile.TemporaryDirectory() as directory:
+            target.write(loads.image("bad_format"))
+            target.flush()
+            with patch.object(formats, "HOST", directory):
+                for body, reason in ((b"offset 1\nmagic 4950\nmask fff0", "host_format_collision"),
+                                     (b"unknown", "host_format_magic")):
+                    with (self.subTest(body=body), patch.object(formats, "snapshot",
+                          return_value={"entry": prefix + body + b"\n"}),
+                          self.assertRaisesRegex(formats.FormatError, reason)):
+                        require_negative_exec("bad_format", target.fileno())
+
+    def test_absent_loader_requires_absent_entry(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as target:
+            loader = Path(tmp) / "loader"
+            with (patch.object(loads, "MISSING_LOADER", os.fsencode(loader)),
+                  patch.object(formats, "HOST", tmp), patch.object(formats, "snapshot", return_value={})):
+                target.write(loads.image("missing_loader"))
+                target.flush()
+                require_negative_exec("missing_loader", target.fileno())
+                loader.symlink_to("absent")
+                with self.assertRaisesRegex(AssertionError, "occupied"):
+                    require_negative_exec("missing_loader", target.fileno())
+                loader.unlink()
+                loader.touch()
+                with self.assertRaisesRegex(AssertionError, "occupied"):
+                    require_negative_exec("missing_loader", target.fileno())
+
+    def test_unavailable_evidence_skips_only_locally(self):
+        for hosted, error in (("true", AssertionError), ("false", unittest.SkipTest)):
+            with self.subTest(hosted=hosted), patch.dict(os.environ, GITHUB_ACTIONS=hosted):
+                with patch.object(os, "lstat", side_effect=PermissionError), self.assertRaisesRegex(error, "interpreter"):
+                    require_negative_exec("missing_loader", -1)
+                with patch.object(os, "open", side_effect=FileNotFoundError), self.assertRaisesRegex(error, "registry"):
+                    require_negative_exec("bad_format", -1)
 
 
 class Native(unittest.TestCase):
@@ -109,6 +185,8 @@ class Native(unittest.TestCase):
                                 self.skipTest("managed host denied tracing the gated child")
                             raise
                         capture = sup.Capture([process.stdout.fileno(), process.stderr.fileno()], limits)
+                        if case in ("bad_format", "missing_loader"):
+                            require_negative_exec(case, target.fileno())
                         process.stdin.write(b"G")
                         process.stdin.close()
                         result = sup.collect(process.pid, pidfd, path.stat(), capture, time.monotonic() + 3,
@@ -172,7 +250,6 @@ class Recovery(unittest.TestCase):
     def test_primary_owner_loss_uses_the_retained_controls_and_finishes_the_sibling(self):
         from contextlib import contextmanager
         from types import SimpleNamespace
-        from unittest.mock import patch
         import oci_fixture_qualification as q
 
         with ExitStack() as stack:
