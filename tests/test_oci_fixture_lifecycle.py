@@ -32,12 +32,49 @@ class Lifecycle(unittest.TestCase):
         pins = re.findall(r"^          fetch_probe ([\w.-]+) ([0-9a-f]{64})$", workflow, re.M)
         names = {"isolation-preflight.py", "isolation-runtime-feasibility.py", "oci_fixture_formats.py",
                  "oci_fixture_owner.py", "oci_fixture_candidate.py", "oci_fixture_helper.py",
-                 "oci_fixture_observer.py", "oci-workload-lifecycle.py"}
+                 "oci_fixture_observer.py", "oci-workload-lifecycle.py", "oci_fixture_prepare.py"}
         self.assertEqual(set(name for name, _ in pins), names)
         self.assertEqual(len(pins), len(names))
         for name, digest in pins:
             self.assertEqual(sha256((ROOT / "scripts" / name).read_bytes()).hexdigest(), digest)
             self.assertLessEqual((ROOT / "scripts" / name).stat().st_size, 32768)
+
+    def test_service_credentials_refuse_admission_before_runtime(self):
+        status = {k: "0" for k in ("CapEff", "CapPrm", "CapAmb", "CapInh", "CapBnd")}
+        status.update(Uid="61001 " * 4, Gid="61001 " * 4, Groups="61001", NoNewPrivs="1")
+        for key, bad in (("Uid", "0 " * 4), ("Gid", ""), ("Groups", "61001 27"),
+                         *((k, "1") for k in status if k.startswith("Cap")), ("NoNewPrivs", "0"), (None, None)):
+            sample = status if key is None else {**status, key: bad}
+            with (self.subTest(key=key), patch.object(trial.pf, "status", return_value=sample),
+                  patch.object(os, "getresuid", return_value=(61001,) * 3),
+                  patch.object(os, "getresgid", return_value=(61001,) * 3),
+                  patch.object(os, "getgroups", return_value=[61001]),
+                  patch.object(trial.candidate, "verify_candidate") as admit):
+                if key is None:
+                    trial.service_identity(61001, 61001)
+                else:
+                    with self.assertRaises(trial.Observation):
+                        trial.service("unused", 61001, 61001)
+                admit.assert_not_called()
+
+    def test_system_delegation_requires_actual_location_controllers_and_service_ceilings(self):
+        unit = "preflight-" + "a" * 32 + ".service"
+        domain = self.base / "system.slice" / unit
+        domain.mkdir(parents=True)
+        values = {"cgroup.controllers": "cpu memory pids", "cpu.max": "75000 100000",
+                  "memory.max": "201326592", "memory.swap.max": "0", "pids.max": "40"}
+        for key, value in values.items():
+            (domain / key).write_text(value)
+        with patch.object(trial.owner, "CGROUP", self.base), patch.object(trial.pf, "domain", return_value=domain) as locate:
+            self.assertEqual(trial.service_domain(unit), domain)
+            for key, value in values.items():
+                (domain / key).write_text("memory" if key == "cgroup.controllers" else "max")
+                with self.subTest(key=key), self.assertRaises(trial.Observation):
+                    trial.service_domain(unit)
+                (domain / key).write_text(value)
+            locate.return_value = self.base / "user.slice" / unit
+            with self.assertRaises(trial.Observation):
+                trial.service_domain(unit)
 
     def test_bundles_enforce_advisory_controls(self):
         for role in ("ancestor", "workload", "withheld", "refusal"):
@@ -68,6 +105,32 @@ class Lifecycle(unittest.TestCase):
                 self.assertNotIn("socket", rule["names"])
                 if "sendmsg" in rule["names"]:
                     self.assertEqual(rule["args"], [{"index": 0, "op": "SCMP_CMP_EQ", "value": 3}])
+
+    def test_nested_control_uses_the_verified_ancestor_and_single_id_maps(self):
+        # Exercise the live coordinator's positive path with synthetic runtime
+        # observations. The child mapping is relative to the retained parent.
+        ancestor, child = Mock(), Mock()
+        ancestor.role, child.role = "ancestor", "workload"
+        registry = ancestor.verify.return_value
+        with (patch.object(trial, "Container", side_effect=[ancestor, child]) as create,
+              patch.object(trial.formats, "verify_empty") as empty):
+            self.assertEqual(trial.live_case(self.base, "/trial", 4, "host", False), 0)
+        self.assertEqual([c.args for c in create.call_args_list],
+                         [(self.base, "ancestor", None), (self.base, "workload", registry.namespace)])
+        ancestor.release_payload.assert_called_once_with()
+        ancestor.marker.assert_called_once_with(trial.formats.POSITIVE)
+        child.start_helper.assert_called_once_with()
+        self.assertIs(child.verify.call_args.args[-1], registry)
+        child.release_payload.assert_called_once_with()
+        child.marker.assert_called_once_with(trial.formats.NEGATIVE)
+        empty.assert_called_once_with(child.verify.return_value.fd)
+
+        with patch.object(os, "getuid", return_value=61001), patch.object(os, "getgid", return_value=61001):
+            for role, parent, mapped in (("ancestor", None, 61001), ("workload", 42, 0)):
+                container = trial.Container(self.base, role, parent)
+                linux = json.loads((container.bundle / "config.json").read_text())["linux"]
+                for field in ("uidMappings", "gidMappings"):
+                    self.assertEqual(linux[field], [{"containerID": 0, "hostID": mapped, "size": 1}])
 
     def basic_pair(self):
         # Coordinator sequencing tests replace the separate credential verifier.
@@ -131,7 +194,7 @@ s.send(b'fixed-fixture')
 
     def test_unexpected_held_credentials_refuse_helper_start(self):
         c = self.bind("workload")
-        with (patch.object(trial.evidence, "check_credentials", side_effect=trial.evidence.ObserverError("helper_credentials")),
+        with (patch.object(trial.evidence, "check_credentials", side_effect=trial.evidence.ObserverError("helper_supplementary_groups")),
               patch.object(c, "invoke") as invoke, self.assertRaises(trial.evidence.ObserverError)):
             c.start_helper()
         invoke.assert_not_called()

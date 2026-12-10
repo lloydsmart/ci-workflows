@@ -20,7 +20,7 @@ Both upstream releases re-execute a protected copy of runc as init. Their namesp
 
 ## Candidate decision
 
-The owner-dispatched PR #13 experiment confirmed the mismatch on image `20261129.29.1`, kernel `7.0.0-1018-aws`. The identified Docker runc at `/usr/bin/runc` reported the ordinary `unconfined` label in the caller and the service. Ubuntu's verified user namespace profile attaches to `/usr/sbin/runc`. The job stopped before OCI create, so runc's actual namespace operation remains untested. Phase 3C.2b.2 retains direct rootless OCI with a delegated systemd user service and selects distro crun for the next hosted fixture. ADR-0011 remains proposed. [PR #13 job, attempt 1](https://github.com/lloydsmart/ci-workflows/actions/runs/48555856854/job/149184779428) · [Proposed ADR-0011](../adr/0011-execution-isolation.md)
+The owner-dispatched PR #13 experiment confirmed the mismatch on image `20261129.29.1`, kernel `7.0.0-1018-aws`. The identified Docker runc at `/usr/bin/runc` reported the ordinary `unconfined` label in the caller and the service. Ubuntu's verified user namespace profile attaches to `/usr/sbin/runc`. The job stopped before OCI create, so runc's actual namespace operation remains untested. The owner selected distro crun in a delegated user service for the subsequent hosted fixtures. After PR #17 the owner authorised the [dedicated identity and delegated system service](oci-workload-lifecycle.md#dedicated-hosted-execution-identity) for the hosted trial. ADR-0011 remains proposed. [PR #13 job, attempt 1](https://github.com/lloydsmart/ci-workflows/actions/runs/48555856854/job/149184779428) · [Proposed ADR-0011](../adr/0011-execution-isolation.md)
 
 ### Installed crun candidate
 

@@ -160,8 +160,9 @@ def check_credentials(proc, pid, min_filters=2):
     pids = fields.get(b"NSpid", b"").split()
     check(len(pids) >= 2 and all(n.isdigit() for n in pids)
           and pids[0] == str(pid).encode() and pids[-1] == b"1", "helper_init_identity")
-    check(fields.get(b"Uid", b"").split() == [uid] * 4 and fields.get(b"Gid", b"").split() == [gid] * 4
-          and b"Groups" in fields and set(fields[b"Groups"].split()) <= {gid}, "helper_credentials")
+    check(fields.get(b"Uid", b"").split() == [uid] * 4, "helper_uid")
+    check(fields.get(b"Gid", b"").split() == [gid] * 4, "helper_gid")
+    check(b"Groups" in fields and set(fields[b"Groups"].split()) <= {gid}, "helper_supplementary_groups")
     for cap in (b"CapEff", b"CapPrm", b"CapInh", b"CapBnd", b"CapAmb"):
         check(re.fullmatch(rb"0{1,16}", fields.get(cap, b"")), "helper_capabilities")
     filters = fields.get(b"Seccomp_filters", b"")
