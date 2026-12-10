@@ -8,7 +8,9 @@ The local CLI will use the same engine for working-tree and staged-file validati
 
 Phase 2 is complete. Phase 2E merged through PR #8. The internal evaluator reconciles the selected plan with task reports, independent host observations and the repository secret scan. Tests use synthetic execution evidence. [Aggregate results](docs/architecture/aggregate-results.md) · [Validation planning](docs/architecture/validation-planning.md)
 
-Phase 3A merged through PR #9. Phase 3B awaits owner review. The internal Linux x64 provisioner verifies pinned Gitleaks and shfmt release assets on download and cache restore. It returns private file bytes and their identities. Production execution still needs a verified runtime, isolated inputs and identity-safe termination. All ten production modules remain declarations. The CLI and action expose only `about`. [Verified provisioning](docs/architecture/tool-provisioning.md) · [Live verification](docs/architecture/tool-catalogue.md) · [Process execution](docs/architecture/process-execution.md)
+Phase 3A merged through PR #9 and Phase 3B through PR #10. The internal Linux x64 provisioner verifies pinned Gitleaks and shfmt release assets on download and cache restore. It returns private file bytes and their identities. All ten production modules remain declarations. The CLI and action expose only `about`. [Verified provisioning](docs/architecture/tool-provisioning.md) · [Live verification](docs/architecture/tool-catalogue.md) · [Process execution](docs/architecture/process-execution.md)
+
+Phase 3C.1 proposes rootless runc in a delegated systemd user service for an isolated Linux workload. The decision awaits owner approval and the execution path still requires host proof. [Isolation investigation](docs/architecture/execution-isolation.md) · [Proposed ADR-0011](docs/adr/0011-execution-isolation.md)
 
 Consumer validation and releases are future work. The first release, v0.1.0, targets one complete path from discovery to results, with Homelab as the first consumer. The v0.2.0 target is coverage of the owner's existing CI across eleven repositories.
 
@@ -18,7 +20,7 @@ Consumer validation and releases are future work. The first release, v0.1.0, tar
 | --- | --- |
 | Local installation, checks and bundle verification | [Development guide](docs/development.md) |
 | Components, data flow and open design questions | [Architecture](docs/architecture/README.md) |
-| Decisions, alternatives and consequences | [Accepted ADRs](docs/adr/README.md) |
+| Decisions, alternatives and consequences | [ADR index](docs/adr/README.md) |
 | What a validator may execute or access | [Security and trust model](docs/security.md) |
 | Planned checks and candidate tools | [Capability catalogue](docs/capabilities.md) |
 | Consumer requirements and evidence of coverage | [Coverage matrix](docs/coverage.md) |
