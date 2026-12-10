@@ -61,8 +61,8 @@ jobs:
           fetch_probe oci_fixture_owner.py fc55ba125f67ef74a36a64ecfddcce2b2cf2bbe8c41ecc00f0506e93f50550a3
           fetch_probe oci_fixture_helper.py ec53146cc388288538b18fa615937c86adf26f74b038f7f9968ef8dd43ba23b5
           fetch_probe oci_fixture_formats.py 3be51811615004e3de2d05c8a8d749155606bc475d635c6593945bd9b2c3aaf8
-          fetch_probe oci_fixture_observer.py 3c14828db9f5fd18b42e7d0413bfeaf1ec285584ee50a1f469a0813f53f4ee34
-          fetch_probe oci-workload-lifecycle.py 1efbf805b63c8eefd940c7c370095f8df8b6dee3f683688799f28f776d8d89d1
+          fetch_probe oci_fixture_observer.py 759767cdc2574b566675af43c091604a4443e3c855f3b6b65620fadc539ec939
+          fetch_probe oci-workload-lifecycle.py 0ec0f304b33289cd584db84c878fc5647bc3078025153e19991b54809f608699
           fetch_probe oci_fixture_prepare.py 4af2295ff85f38270025e25f114f01bae1ebfab4f5177377fb43832a80f16dd4
           # Only the workflow supplies names and pins. Root receives source bytes on stdin.
           cd /
