@@ -1,0 +1,57 @@
+name: OCI workload lifecycle
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Qualify the fixed rootless crun fixture
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$GITHUB_REPOSITORY" != lloydsmart/ci-workflows || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_ACTOR" != lloydsmart || "$GITHUB_TRIGGERING_ACTOR" != lloydsmart ||
+                "$GITHUB_EVENT_NAME" != workflow_dispatch || ! "$GITHUB_WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ || "$GITHUB_WORKFLOW_SHA" != "$GITHUB_SHA" ]]; then
+            echo 'workflow_revision=failed'
+            exit 1
+          fi
+          if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${RUNNER_ARCH:-}" != X64 ||
+                "${ImageOS:-}" != ubuntu24 ||
+                ! "${ImageVersion:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ||
+                ! "$GITHUB_RUN_ID" =~ ^[0-9]{1,24}$ || ! "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]{1,10}$ ]]; then
+            echo 'runner_identity=unavailable'
+            exit 1
+          fi
+          printf 'workflow_sha=%s\nrun_id=%s\nattempt=%s\nimage=%s\nimage_version=%s\n' \
+            "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ImageOS" "$ImageVersion"
+          printf 'kernel=%s\n' "$(/usr/bin/uname -r)"
+          probe_dir=$(mktemp -d "$RUNNER_TEMP/oci-lifecycle.XXXXXXXX")
+          trap 'rm -f -- "$probe_dir"/*.py && rmdir -- "$probe_dir"' EXIT
+          cd "$probe_dir"
+          fetch_probe() {
+            local file=$1 digest=$2
+            local url="https://raw.githubusercontent.com/lloydsmart/ci-workflows/$GITHUB_WORKFLOW_SHA/scripts/$file"
+            if ! /usr/bin/env -i /usr/bin/curl -q --fail --silent --proto '=https' --max-time 12 \
+              --max-filesize 32768 --output "$file" "$url"; then
+              echo 'probe_source=unavailable'
+              exit 1
+            fi
+            if ! printf '%s  %s\n' "$digest" "$file" | /usr/bin/sha256sum --check --strict --status; then
+              echo 'probe_source=failed'
+              exit 1
+            fi
+            printf 'source=%s sha256=%s\n' "$file" "$digest"
+          }
+          fetch_probe isolation-preflight.py 48fa228355dd7eadd4eebca458aec1da6cc859ad76c15a480856e0b4d5160cdf
+          fetch_probe isolation-runtime-feasibility.py d669478e344641653cd40e8618cab29b6c664b7d9cc407fa30f49b1b2ecdbfba
+          fetch_probe oci_fixture_candidate.py ef3782b694459e79e0dc99b9c6b95e683cc5a9e6faca26448087664ac6246c90
+          fetch_probe oci_fixture_owner.py 48c4b7456f1c1b6deb0a3bc610269d4e000b4bbee87b87d4bfd267c5f26c2c40
+          fetch_probe oci_fixture_formats.py 955c46ebdf23899ddb325c12be243f158ad148b92dd38abc06fc1a99101b7b62
+          fetch_probe oci-workload-lifecycle.py c6b2efd6d17bc86872e1e219ea5b51f6c6e1a60f38e2cde16499f15f8e74f816
+          /usr/bin/env -i /usr/bin/python3 -I -B "$probe_dir/oci-workload-lifecycle.py"
