@@ -36,6 +36,12 @@ jobs:
             7.0.0-1018-aws|7.0.0-1020-azure) ;;
             *) echo 'runner_kernel=unreviewed'; exit 1 ;;
           esac
+          manager=$(/usr/bin/systemctl --system show --property=Version --value)
+          if [[ "$manager" != 255.4-1ubuntu8.19 ]]; then
+            echo 'system_manager=unreviewed'
+            exit 1
+          fi
+          echo 'system_manager=255.4-1ubuntu8.19'
           probe_dir=$(mktemp -d "$RUNNER_TEMP/oci-lifecycle.XXXXXXXX")
           trap 'rm -f -- "$probe_dir"/*.py && rmdir -- "$probe_dir"' EXIT
           cd "$probe_dir"
@@ -58,12 +64,15 @@ jobs:
           fetch_probe isolation-preflight.py 48fa228355dd7eadd4eebca458aec1da6cc859ad76c15a480856e0b4d5160cdf
           fetch_probe isolation-runtime-feasibility.py d669478e344641653cd40e8618cab29b6c664b7d9cc407fa30f49b1b2ecdbfba
           fetch_probe oci_fixture_candidate.py d96b43b57e105d8b97284e0b8140ce35b533008285dc27a05095d1c51cb09eb0
-          fetch_probe oci_fixture_owner.py fc55ba125f67ef74a36a64ecfddcce2b2cf2bbe8c41ecc00f0506e93f50550a3
-          fetch_probe oci_fixture_helper.py ec53146cc388288538b18fa615937c86adf26f74b038f7f9968ef8dd43ba23b5
-          fetch_probe oci_fixture_formats.py 3be51811615004e3de2d05c8a8d749155606bc475d635c6593945bd9b2c3aaf8
-          fetch_probe oci_fixture_observer.py 759767cdc2574b566675af43c091604a4443e3c855f3b6b65620fadc539ec939
-          fetch_probe oci-workload-lifecycle.py 0ec0f304b33289cd584db84c878fc5647bc3078025153e19991b54809f608699
+          fetch_probe oci_fixture_owner.py 5ab6a9e0c4c784f32a1d4c2f988cfb3c3412937b0aee8c6a761930152fc286b2
+          fetch_probe oci_fixture_helper.py 962a75c8e77d74e25d17b73580fefb80383cf1c8eb5fe8ac41a55497c59c7559
+          fetch_probe oci_fixture_formats.py 6082547e905fcdaa4857aa890308fcf2d7d16e730d03b39222c5144ab6b65085
+          fetch_probe oci_fixture_observer.py 673f067d5e8dd0e30cc34b974ea29f4a59ade6c10b02a90864f7fc1ff4445d80
+          fetch_probe oci-workload-lifecycle.py b4a4f21068cd25d567e9740e5350a0b45563b4c7cf93d9ec975d3a8f3f50ea63
           fetch_probe oci_fixture_prepare.py 4af2295ff85f38270025e25f114f01bae1ebfab4f5177377fb43832a80f16dd4
+          fetch_probe oci_fixture_loads.py 200031bfa54cf19099b98a6a98ff59dea46b0bd11623e8223692cfbe9bcd42bc
+          fetch_probe oci_fixture_supervision.py 6b788bfafaa51ee75d6b37ec119289550e182ca71c5f6146b4a43a078ffd50da
+          fetch_probe oci_fixture_qualification.py c2e8bc8e30388ab685e3163490e04ebdbc448f1dad1563c47988a17d9457302a
           # Only the workflow supplies names and pins. Root receives source bytes on stdin.
           cd /
           stream_sources() {

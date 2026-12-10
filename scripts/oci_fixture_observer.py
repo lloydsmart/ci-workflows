@@ -215,7 +215,7 @@ def check_propagation(optional, role):
     raise ObserverError("helper_mount_optional_" + role)
 
 
-def check_mounts(data, ancestor):
+def check_mounts(data, ancestor, supervised=False):
     # Remounts change the flags of the same mount. This fixed bundle creates
     # exactly one mount per destination. No hidden layer has a release contract.
     required = {b"/", b"/proc", b"/dev", b"/formats"} | DEVICE_MOUNTS
@@ -229,6 +229,11 @@ def check_mounts(data, ancestor):
         "file_mask": (device_fs, b"ro", set()),
         "device": (device_fs, None, {b"nosuid", b"noexec"}),
     }
+    roles = MOUNT_ROLES
+    if supervised:
+        roles = {**roles, b"/scratch": "scratch"}
+        required.add(b"/scratch")
+        restrictions["scratch"] = ((b"tmpfs",), b"rw", {b"nodev", b"nosuid", b"noexec"})
     mounts, ids = {}, set()
     for row in data.splitlines():
         location, separator, fs = row.partition(b" - ")
@@ -238,7 +243,7 @@ def check_mounts(data, ancestor):
               and re.fullmatch(rb"(?:0|[1-9][0-9]*):(?:0|[1-9][0-9]*)", fields[2])
               and fields[3].startswith(b"/") and fields[4].startswith(b"/"), "helper_mount_record")
         ident, parent, dev, fs_root, where = fields[:5]
-        role = MOUNT_ROLES.get(where, "unknown")
+        role = roles.get(where, "unknown")
         if where in mounts:
             other = mounts[where]
             if parent == other.mount_id or other.parent_id == ident:
@@ -252,7 +257,7 @@ def check_mounts(data, ancestor):
         check(role != "unknown", "helper_unexpected_mount")
         allowed_fs, access, security = restrictions[role]
         check(allowed_fs is None or fs_type in allowed_fs, "helper_mount_filesystem_" + role)
-        if role in ("dev", "proc", "registry", "directory_mask"):
+        if role in ("dev", "proc", "registry", "directory_mask", "scratch"):
             check(fs_root == b"/", "helper_mount_subdirectory_" + role)
         flags = fields[5].split(b",")
         super_flags = super_options.split(b",")
@@ -272,7 +277,7 @@ def check_mounts(data, ancestor):
     for path, mount in mounts.items():
         if path != b"/":
             parent_path = path.rpartition(b"/")[0] or b"/"
-            check(mount.parent_id == mounts[parent_path].mount_id, "helper_mount_parent_" + MOUNT_ROLES[path])
+            check(mount.parent_id == mounts[parent_path].mount_id, "helper_mount_parent_" + roles[path])
     return mounts
 
 
@@ -369,9 +374,10 @@ def verified_file(root, name, digest, private_root, received=None):
         os.close(fd)
 
 
-def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, min_filters):
+def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, min_filters, load=None):
     """Return verified descriptors kept by stack until release/refusal and cleanup."""
-    check(payload_name in ("/sample", "/probe") and check_live(pidfd, proc, membership) == pid,
+    supervised = load is not None
+    check((payload_name == "/leader" if supervised else payload_name in ("/sample", "/probe")) and check_live(pidfd, proc, membership) == pid,
           "helper_original_init")
     fds = receive(stack, channel, pid)
     check_namespaces(fds)
@@ -380,6 +386,8 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
     check(os.path.samestat(root.stat(), os.fstat(rootfd)) and os.fstatvfs(rootfd).f_flag & os.ST_RDONLY,
           "helper_root")
     expected = {"dev", "proc", "formats", "gate", "sample", "interpreter"}
+    if supervised:
+        expected.update(("scratch", "leader"))
     if payload_name == "/probe":
         expected.add("probe")
     with os.scandir(rootfd) as entries:
@@ -392,7 +400,13 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
     for name, path in proc_files.items():
         check(os.path.samestat(os.stat(path, dir_fd=rootfd, follow_symlinks=False), os.fstat(fds[name])),
               "helper_proc_file_" + name)
-    mounts = check_mounts(read_record(fds["mountinfo"], 65536), payload_name == "/sample")
+    mounts = check_mounts(read_record(fds["mountinfo"], 65536), payload_name == "/sample", supervised)
+    if supervised:
+        scratch = formats.keep(stack, os.open("scratch", formats.DIR | os.O_NOFOLLOW, dir_fd=rootfd))
+        fs = os.fstatvfs(scratch)
+        check(mounts[b"/scratch"].matches(scratch) and fs.f_blocks * fs.f_frsize == 32768
+              and fs.f_files == 16 and not os.listdir(scratch), "scratch_budget")
+        verified_file(rootfd, "leader", hashlib.sha256(formats.loads.image(load)).hexdigest(), root, fds["payload"])
     check(mounts[b"/"].matches(rootfd), "helper_root_mount_identity")
     check(mounts[b"/formats"].matches(fds["formats"])
           and os.path.samestat(os.stat("formats", dir_fd=rootfd, follow_symlinks=False), os.fstat(fds["formats"])),

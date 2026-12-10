@@ -327,19 +327,21 @@ class KernelObjectTests(unittest.TestCase):
 class MountedFixture:
     """Ordinary files with simulated mount metadata. No mounts or device nodes are created."""
 
-    def __init__(self, stack, base, ancestor):
+    def __init__(self, stack, base, ancestor, load=None):
         self.root = base / "rootfs"
         self.root.mkdir()
-        self.payload = "/sample" if ancestor else "/probe"
+        self.payload = "/leader" if load else "/sample" if ancestor else "/probe"
         scripts = Path(observer.__file__).parent
         marker = runpy.run_path(str(scripts / "isolation-runtime-feasibility.py"))["marker_elf"]()
-        observer.formats.populate(self.root, ancestor, marker)
+        observer.formats.populate(self.root, ancestor, marker, load)
         proc = self.root / "proc"
         dev = self.root / "dev"
         dev.mkdir()
         (proc / "1/net").mkdir(parents=True)
         (proc / "1/attr/apparmor").mkdir(parents=True)
         self.data = MOUNTINFO.replace(b"/formats ro,", b"/formats rw,") if ancestor else MOUNTINFO
+        if load:
+            self.data += b"80 51 0:88 / /scratch rw,nosuid,nodev,noexec - tmpfs tmpfs rw\n"
         self.table = proc / "1/mountinfo"
         self.table.write_bytes(self.data)
         (proc / "1/net/dev").write_bytes(NETWORK)
@@ -403,7 +405,10 @@ class MountedFixture:
             return self.mount_ids[st.st_dev, st.st_ino]
 
         self.capacity = 65536
+        self.scratch_inodes = 16
         def statvfs(fd):
+            if mount_id(fd) == b"80":
+                return SimpleNamespace(f_blocks=8, f_frsize=4096, f_files=self.scratch_inodes, f_flag=0)
             return SimpleNamespace(f_blocks=self.capacity // 4096, f_frsize=4096,
                                    f_flag=os.ST_RDONLY if mount_id(fd) in readonly else 0)
 
@@ -425,9 +430,9 @@ class MountedFixture:
 
 class ObservationSequenceTests(unittest.TestCase):
     def test_complete_mounted_observation_and_substitutions(self):
-        for ancestor in (False, True):
-            with self.subTest(ancestor=ancestor), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
-                fixture = MountedFixture(stack, Path(tmp), ancestor)
+        for ancestor, load in ((False, None), (True, None), (False, "streams")):
+            with self.subTest(ancestor=ancestor, load=load), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+                fixture = MountedFixture(stack, Path(tmp), ancestor, load)
                 pid, uid, gid = os.getpid(), os.getuid(), os.getgid()
                 proc = os.open("/proc/self", os.O_DIRECTORY)
                 stack.callback(os.close, proc)
@@ -468,10 +473,21 @@ class ObservationSequenceTests(unittest.TestCase):
                     channel.recvmsg.side_effect = [(observer.EVIDENCE, control, 0, None), (b"", [], 0, None)]
                     with ExitStack() as received:
                         fds = observer.observe(received, channel, pid, proc, fixture.root,
-                                               fixture.payload, membership, pidfd, 2)
+                                               fixture.payload, membership, pidfd, 2, load)
                         self.assertEqual(list(fds), list(observer.FD_NAMES))
 
                 observe()
+                if load:
+                    fixture.scratch_inodes += 1
+                    with self.assertRaisesRegex(observer.ObserverError, "^scratch_budget$"):
+                        observe()
+                    fixture.scratch_inodes -= 1
+                    (fixture.root / "leader").chmod(0o700)
+                    with (fixture.root / "leader").open("ab") as changed:
+                        changed.write(b"changed")
+                    with self.assertRaisesRegex(observer.ObserverError, "^helper_image_digest$"):
+                        observe()
+                    continue
                 for before, after, code in (
                         (b"55 52", b"155 52", "helper_mask_mount_identity"),
                         (b"61 53", b"161 53", "helper_device_mount"),
