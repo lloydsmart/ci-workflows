@@ -1,6 +1,6 @@
 # Architectural decision records
 
-The owner accepted these decisions on 2026-12-09. They govern implementation from Phase 0. The [architecture overview](../architecture/README.md) tracks implementation questions within those decisions.
+The owner accepted ADRs 0001–0010 on 2026-12-09. They govern implementation from Phase 0. ADR-0011 is proposed for owner review. The [architecture overview](../architecture/README.md) tracks open implementation questions.
 
 | ADR | Decision | Status |
 | --- | --- | --- |
@@ -14,3 +14,4 @@ The owner accepted these decisions on 2026-12-09. They govern implementation fro
 | [0008](0008-configuration.md) | Configuration schema and precedence | Accepted |
 | [0009](0009-compatibility-distribution-licensing.md) | Compatibility, distribution and licensing | Accepted |
 | [0010](0010-release-adoption.md) | Release and adoption strategy | Accepted |
+| [0011](0011-execution-isolation.md) | Linux x64 execution isolation | Proposed |
