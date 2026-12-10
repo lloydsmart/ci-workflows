@@ -116,6 +116,41 @@ directory_end:
     mov edx, descriptors_end - descriptors
     call report
 
+    /* Every call added for the gate is denied after exec. Use harmless
+     * arguments admitted by the initial OCI filter. The directory check
+     * above established that fd 3 was closed. */
+    mov edi, 3
+    xor esi, esi
+    mov edx, 0x4000                   /* MSG_NOSIGNAL */
+    mov eax, 46                       /* sendmsg */
+    syscall
+    cmp rax, -1
+    jne fail
+    xor edx, edx
+    mov eax, 47                       /* recvmsg */
+    syscall
+    cmp rax, -1
+    jne fail
+    mov esi, 1                        /* SHUT_WR */
+    mov eax, 48                       /* shutdown */
+    syscall
+    cmp rax, -1
+    jne fail
+    xor edi, edi
+    xor esi, esi
+    mov eax, 7                        /* poll(NULL, 0, 0) */
+    syscall
+    cmp rax, -1
+    jne fail
+    mov edi, 1
+    mov eax, 317                      /* SECCOMP_SET_MODE_FILTER, 0, NULL */
+    syscall
+    cmp rax, -1
+    jne fail
+    lea rsi, [rip + gate_denied]
+    mov edx, gate_denied_end - gate_denied
+    call report
+
     /* Attempt an open only. Even an unexpectedly permissive mount cannot
      * receive a registration from this program. */
     mov edi, -100                     /* AT_FDCWD */
@@ -207,6 +242,8 @@ credentials: .ascii "credentials=passed\n"
 credentials_end:
 descriptors: .ascii "descriptors=stdio\n"
 descriptors_end:
+gate_denied: .ascii "helper_syscalls=denied\n"
+gate_denied_end:
 denied: .ascii "register=erofs\n"
 denied_end:
 restricted: .ascii "mount_namespace=denied\n"

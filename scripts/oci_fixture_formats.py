@@ -9,7 +9,8 @@ import os
 from pathlib import Path
 import re
 import stat
-import struct
+
+import oci_fixture_helper as helper_image
 
 
 HOST = "/proc/sys/fs/binfmt_misc"
@@ -20,7 +21,7 @@ ENTRY = "ci-oci-fixture"
 ANCESTOR_ARG = "/sample"
 CHILD_ARG = "/probe"
 POSITIVE = b"ci-runtime-marker\n"
-NEGATIVE = (b"credentials=passed\ndescriptors=stdio\nregister=erofs\nmount_namespace=denied\n"
+NEGATIVE = (b"credentials=passed\ndescriptors=stdio\nhelper_syscalls=denied\nregister=erofs\nmount_namespace=denied\n"
             b"sample=enoexec\nci-workload-marker\n")
 MARKER_SHA256 = "4f8a7b9e74145e495033496b8cde989db9de3d4144dc6ec9e93380a418013f59"
 BINFMTFS_MAGIC = 0x42494e4d
@@ -99,7 +100,7 @@ def exclude_host_match(records, executables):
                     "host_format_collision")
 
 
-def exclude_fixture_handlers(host, marker):
+def exclude_fixture_handlers(host, marker, helper):
     # The only file opened for a header is the fixed packaged CLI. Admission
     # independently checks its installed digest and ownership before execution.
     fd = os.open("/usr/bin/crun", READ | os.O_NONBLOCK)
@@ -110,6 +111,7 @@ def exclude_fixture_handlers(host, marker):
         os.close(fd)
     require(len(runtime) == 256 and runtime.startswith(b"\x7fELF"), "runtime_header_unavailable")
     require(hashlib.sha256(marker).hexdigest() == MARKER_SHA256, "interpreter_digest")
+    require(hashlib.sha256(helper).hexdigest() == helper_image.HELPER_SHA256, "helper_digest")
     probe = probe_elf()
     require(hashlib.sha256(probe).hexdigest() == PROBE_SHA256, "format_probe_digest")
     host.verify_unchanged()
@@ -117,7 +119,8 @@ def exclude_fixture_handlers(host, marker):
     # libc's /proc/self/fd fallback. Every possible descriptor has no suffix.
     exclude_host_match(host.records, {b"/usr/bin/crun": runtime, b"/dev/fd/0": runtime,
                                       b"/proc/self/fd/0": runtime, b"/sample": SAMPLE,
-                                      b"/probe": probe, b"/interpreter": marker})
+                                      b"/gate": helper, b"/probe": probe, b"/proc/self/fd/13": probe,
+                                      b"/interpreter": marker})
 
 
 @dataclass(frozen=True)
@@ -149,18 +152,30 @@ def verify_empty(fd):
     require(snapshot(fd) == {"status": b"enabled\n"}, "private_registry_not_empty")
 
 
-def private_registry(stack, proc_fd, parent, host, readonly):
-    # proc_fd is a *held* /proc/<init> directory. Caller joins it to crun's
-    # created state, the init pidfd and the original workload cgroup first.
-    ns = keep(stack, os.open("ns/user", os.O_RDONLY | os.O_CLOEXEC, dir_fd=proc_fd))
+def mount_id(fd):
+    # This describes our own held file description, including a mount in
+    # another namespace. Two bind mounts of one inode may have different flags.
+    with open(f"/proc/self/fdinfo/{fd}", "rb") as info:
+        fields = info.read(4097)
+    require(len(fields) <= 4096, "mount_identity")
+    matches = re.findall(rb"^mnt_id:\s*([0-9]+)$", fields, re.MULTILINE)
+    require(len(matches) == 1, "mount_identity")
+    return matches[0]
+
+
+def private_registry(stack, handles, parent, host, readonly):
+    # These are file descriptions transferred by the authenticated, live init.
+    # Retain an independent reference to its namespace after the channel closes.
+    ns = keep(stack, os.dup(handles["user"]))
     parent_ns = keep(stack, fcntl.ioctl(ns, NS_GET_PARENT))
     require(os.path.samestat(os.fstat(parent_ns), os.fstat(parent.namespace)),
             "wrong_user_namespace_parent")
-    mount_ns = keep(stack, os.open("ns/mnt", os.O_RDONLY | os.O_CLOEXEC, dir_fd=proc_fd))
-    mount_owner = keep(stack, fcntl.ioctl(mount_ns, NS_GET_USERNS))
+    mount_owner = keep(stack, fcntl.ioctl(handles["mnt"], NS_GET_USERNS))
     require(os.path.samestat(os.fstat(mount_owner), os.fstat(ns)), "mount_namespace_owner")
-    root = keep(stack, os.open("root", DIR, dir_fd=proc_fd))
-    fd = keep(stack, os.open("formats", DIR | os.O_NOFOLLOW, dir_fd=root))
+    fd = keep(stack, os.open("formats", DIR | os.O_NOFOLLOW, dir_fd=handles["root"]))
+    reported = handles["formats"]
+    require(os.path.samestat(os.fstat(fd), os.fstat(reported)) and mount_id(fd) == mount_id(reported),
+            "registry_handle_mismatch")
     require(os.fstat(fd).st_dev not in (os.fstat(parent.fd).st_dev, os.fstat(host.fd).st_dev),
             "shared_registry_superblock")
     require(bool(os.fstatvfs(fd).f_flag & os.ST_RDONLY) == readonly, "registry_mount_flags")
@@ -168,16 +183,17 @@ def private_registry(stack, proc_fd, parent, host, readonly):
     return Registry(fd, ns)
 
 
-def ancestor_registry(stack, proc_fd, host):
+def ancestor_registry(stack, handles, host):
     # The only registration write in the experiment is through this verified
     # directory descriptor. Its superblock and namespace remain pinned across
     # parent exit, child create/start and the post-release checks.
-    ancestor = private_registry(stack, proc_fd, host, host, readonly=False)
+    ancestor = private_registry(stack, handles, host, host, readonly=False)
     host.verify_unchanged()
     rule = b":" + ENTRY.encode("ascii") + b":M:0:" + MAGIC + b"::/interpreter:\n"
     register = os.open("register", os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=ancestor.fd)
     try:
-        require(os.fstat(register).st_dev == os.fstat(ancestor.fd).st_dev, "register_device")
+        require(os.fstat(register).st_dev == os.fstat(ancestor.fd).st_dev
+                and mount_id(register) == mount_id(ancestor.fd), "register_device")
         require(os.write(register, rule) == len(rule), "register_write")
     finally:
         os.close(register)
@@ -190,9 +206,9 @@ def verify_ancestor(fd):
     require(snapshot(fd) == {"status": b"enabled\n", ENTRY: expected}, "ancestor_format_record")
 
 
-def child_registry(stack, proc_fd, host, ancestor):
+def child_registry(stack, handles, host, ancestor):
     verify_ancestor(ancestor.fd)
-    return private_registry(stack, proc_fd, ancestor, host, readonly=True)
+    return private_registry(stack, handles, ancestor, host, readonly=True)
 
 
 # Deterministic .text from scripts/oci-format-probe.S. The fixture tests
@@ -201,52 +217,50 @@ def child_registry(stack, proc_fd, host, ancestor):
 # inside its workload root.
 PROBE_TEXT = bytes.fromhex("""
 4883ec2048c70424220508204889e7488d742408b87d0000000f054885c00f85
-81020000488b442408480b442410480b4424180f856c0200004531e4bf170000
-004489e6e83a0200004883f8ea743a4885c00f854d020000bf2f000000be0100
-00004489e24531d24531c0b89d0000000f054885c00f852a02000041ffc44183
-fc4172b8e91c0200004183fc280f8212020000bf2700000031f6e8e401000048
-83f8010f85fc010000bf15000000e8d00100004883f8020f85e8010000488d35
-18020000ba13000000e8c5010000bf9cffffff488d35d9010000ba00000b0045
-31d2b8010100000f054883f8030f85b20100004881ec00020000bf0300000048
-89e6ba00020000b8d90000000f054885c00f888e01000074604c8d24044989e5
-410fb7551083fa150f82770100004d8d7415004d39e60f8769010000410fb645
-133c2e74172c303c030f875601000041807d14000f854b010000eb1341807d14
-00740c6641837d142e0f85360100004d89f54d39e572a9eb814881c400020000
-bf03000000b8030000000f054885c00f8510010000488d3553010000ba120000
-00e8ed000000bf9cffffff488d350f010000ba01000a004531d2b8010100000f
-054883f8e20f85da000000488d352f010000ba0f000000e8b7000000bf000000
-10b8100100000f054883f8ff0f85b3000000bfffffffffbe00000010b8340100
-000f054883f8ff0f8598000000488d3dc70000004889fe4889fa4531d24531c0
-b8a50000000f054883f8ff757841ba21000000b8a50000000f054883f8ff7565
-488d35c9000000ba17000000e842000000488d3d7b0000006a004889e2574889
-e6b83b0000000f054883f8f87537488d35b2000000ba22000000e81400000031
-ffeb2731d24531d24531c0b89d0000000f05c3bf01000000b8010000000f0548
-39d07501c3bf01000000b83c0000000f050f0b2f70726f632f73656c662f6664
-002f666f726d6174732f7265676973746572002f73616d706c65000063726564
-656e7469616c733d7061737365640a64657363726970746f72733d737464696f
-0a72656769737465723d65726f66730a6d6f756e745f6e616d6573706163653d
-64656e6965640a73616d706c653d656e6f657865630a63692d776f726b6c6f61
-642d6d61726b65720a
+03030000488b442408480b442410480b4424180f85ee0200004531e4bf170000
+004489e6e8bc0200004883f8ea743a4885c00f85cf020000bf2f000000be0100
+00004489e24531d24531c0b89d0000000f054885c00f85ac02000041ffc44183
+fc4172b8e99e0200004183fc280f8294020000bf2700000031f6e86602000048
+83f8010f857e020000bf15000000e8520200004883f8020f856a020000488d35
+9a020000ba13000000e847020000bf9cffffff488d355b020000ba00000b0045
+31d2b8010100000f054883f8030f85340200004881ec00020000bf0300000048
+89e6ba00020000b8d90000000f054885c00f881002000074604c8d24044989e5
+410fb7551083fa150f82f90100004d8d7415004d39e60f87eb010000410fb645
+133c2e74172c303c030f87d801000041807d14000f85cd010000eb1341807d14
+00740c6641837d142e0f85b80100004d89f54d39e572a9eb814881c400020000
+bf03000000b8030000000f054885c00f8592010000488d35d5010000ba120000
+00e86f010000bf0300000031f6ba00400000b82e0000000f054883f8ff0f8564
+01000031d2b82f0000000f054883f8ff0f8551010000be01000000b830000000
+0f054883f8ff0f853b01000031ff31f6b8070000000f054883f8ff0f85260100
+00bf01000000b83d0100000f054883f8ff0f8510010000488d3565010000ba17
+000000e8ed000000bf9cffffff488d350f010000ba01000a004531d2b8010100
+000f054883f8e20f85da000000488d3546010000ba0f000000e8b7000000bf00
+000010b8100100000f054883f8ff0f85b3000000bfffffffffbe00000010b834
+0100000f054883f8ff0f8598000000488d3dc70000004889fe4889fa4531d245
+31c0b8a50000000f054883f8ff757841ba21000000b8a50000000f054883f8ff
+7565488d35e0000000ba17000000e842000000488d3d7b0000006a004889e257
+4889e6b83b0000000f054883f8f87537488d35c9000000ba22000000e8140000
+0031ffeb2731d24531d24531c0b89d0000000f05c3bf01000000b8010000000f
+054839d07501c3bf01000000b83c0000000f050f0b2f70726f632f73656c662f
+6664002f666f726d6174732f7265676973746572002f73616d706c6500006372
+6564656e7469616c733d7061737365640a64657363726970746f72733d737464
+696f0a68656c7065725f73797363616c6c733d64656e6965640a726567697374
+65723d65726f66730a6d6f756e745f6e616d6573706163653d64656e6965640a
+73616d706c653d656e6f657865630a63692d776f726b6c6f61642d6d61726b65
+720a
 """)
-PROBE_SHA256 = "d4bc8566bdd023a15fa7fe73f04a8a0ac534d520802c9313e34cad217066e5e3"
+PROBE_SHA256 = "bc5bcd6809a699639308379815063a7cb067da253d3d28540a83902e30d8e6fc"
 
 
 def probe_elf():
-    # Linux x86-64 ET_EXEC with a read/execute PT_LOAD and non-executable stack.
-    base = 0x400000
-    offset = 64 + 2 * 56
-    size = offset + len(PROBE_TEXT)
-    ident = b"\x7fELF\x02\x01\x01" + bytes(9)
-    header = struct.pack("<16sHHIQQQIHHHHHH", ident, 2, 62, 1, base + offset, 64, 0,
-                         0, 64, 56, 2, 0, 0, 0)
-    load = struct.pack("<IIQQQQQQ", 1, 5, 0, base, base, size, size, 4096)
-    stack = struct.pack("<IIQQQQQQ", 0x6474E551, 6, 0, 0, 0, 0, 0, 16)
-    return header + load + stack + PROBE_TEXT
+    return helper_image.native_elf(PROBE_TEXT)
 
 
 def populate(root: Path, ancestor: bool, marker: bytes):
     require(hashlib.sha256(marker).hexdigest() == MARKER_SHA256, "interpreter_digest")
-    files = {"sample": SAMPLE, "interpreter": marker}
+    helper = helper_image.helper_elf()
+    require(hashlib.sha256(helper).hexdigest() == helper_image.HELPER_SHA256, "helper_digest")
+    files = {"sample": SAMPLE, "interpreter": marker, "gate": helper}
     if not ancestor:
         probe = probe_elf()
         require(hashlib.sha256(probe).hexdigest() == PROBE_SHA256, "format_probe_digest")

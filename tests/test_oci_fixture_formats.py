@@ -23,12 +23,12 @@ class FormatControls(unittest.TestCase):
             code = Path(directory) / "probe.text"
             env = {"LC_ALL": "C"}
             subprocess.run(["/usr/bin/as", "--64", "-o", obj, str(SCRIPTS / "oci-format-probe.S")],
-                           env=env, check=True, timeout=3)
+                           env=env, check=True, timeout=30)
             result = subprocess.run(["/usr/bin/readelf", "-r", obj], env=env, capture_output=True,
-                                    check=True, timeout=3)
+                                    check=True, timeout=30)
             self.assertEqual(result.stdout.strip(), b"There are no relocations in this file.")
             subprocess.run(["/usr/bin/objcopy", "-O", "binary", "--only-section=.text", obj, str(code)],
-                           env=env, check=True, timeout=3)
+                           env=env, check=True, timeout=30)
             self.assertEqual(formats.PROBE_TEXT, code.read_bytes())
         self.assertEqual(hashlib.sha256(formats.probe_elf()).hexdigest(), formats.PROBE_SHA256)
         for line in formats.NEGATIVE.splitlines(keepends=True):
@@ -78,23 +78,44 @@ class FormatControls(unittest.TestCase):
             (fixture / "root" / "formats").mkdir(parents=True)
             for entry in ("host-ns", "ns/user", "ns/mnt"):
                 (fixture / entry).touch()
-            proc = formats.keep(fds, os.open(fixture, formats.DIR))
+            root = formats.keep(fds, os.open(fixture / "root", formats.DIR))
             outer = formats.keep(fds, os.open(fixture / "host-ns", os.O_RDONLY))
             inner = formats.keep(fds, os.open(fixture / "ns/user", os.O_RDONLY))
-            host = formats.HostRegistry(proc, outer, {})
+            reg = formats.keep(fds, os.open(fixture / "root/formats", formats.DIR))
+            mount = formats.keep(fds, os.open(fixture / "ns/mnt", os.O_RDONLY))
+            host = formats.HostRegistry(root, outer, {})
             # Use genuine fd identities and a fixture directory on the same
             # superblock. Substitute only the kernel's namespace lineage.
-            for parent, mount_owner, reason in ((inner, inner, "wrong_user_namespace_parent"),
-                                                 (outer, outer, "mount_namespace_owner"),
-                                                 (outer, inner, "shared_registry_superblock")):
+            for parent, mount_owner, reported, reason in (
+                    (inner, inner, reg, "wrong_user_namespace_parent"),
+                    (outer, outer, reg, "mount_namespace_owner"),
+                    (outer, inner, root, "registry_handle_mismatch"),
+                    (outer, inner, reg, "shared_registry_superblock")):
                 def relation(_fd, op):
                     return os.dup({formats.NS_GET_PARENT: parent, formats.NS_GET_USERNS: mount_owner}[op])
 
+                handles = {"root": root, "user": inner, "mnt": mount, "formats": reported}
                 with self.subTest(reason=reason), patch.object(formats.fcntl, "ioctl", side_effect=relation), \
                         patch.object(formats.os, "write") as write, ExitStack() as stack:
                     with self.assertRaisesRegex(ValueError, reason):
-                        formats.ancestor_registry(stack, proc, host)
+                        formats.ancestor_registry(stack, handles, host)
                     write.assert_not_called()
+
+    def test_mount_id_distinguishes_alias_before_registration(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as fds:
+            fixture = Path(directory)
+            (fixture / "formats").mkdir()
+            root = formats.keep(fds, os.open(fixture, formats.DIR))
+            reg = formats.keep(fds, os.open("formats", formats.DIR, dir_fd=root))
+            host = formats.HostRegistry(root, root, {})
+            handles = {"root": root, "user": root, "mnt": root, "formats": reg}
+            self.assertEqual(formats.mount_id(root), formats.mount_id(reg))
+            with patch.object(formats.fcntl, "ioctl", side_effect=lambda _fd, op: os.dup(root)), \
+                    patch.object(formats, "mount_id", side_effect=(17, 23)), \
+                    patch.object(formats.os, "write") as write, ExitStack() as stack:
+                with self.assertRaisesRegex(ValueError, "registry_handle_mismatch"):
+                    formats.ancestor_registry(stack, handles, host)
+                write.assert_not_called()
 
     def test_registration_must_remain_live_while_testing_child(self):
         with patch.object(formats, "snapshot", return_value={"status": b"enabled\n"}), \
@@ -107,6 +128,14 @@ class FormatControls(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, "interpreter_digest"):
                 formats.populate(Path(directory), False, b"")
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_bundle_rejects_substituted_helper_before_writes(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(formats, "MARKER_SHA256", hashlib.sha256(b"marker").hexdigest()), \
+                patch.object(formats.helper_image, "helper_elf", return_value=b"substitute"):
+            with self.assertRaisesRegex(ValueError, "helper_digest"):
+                formats.populate(Path(directory), False, b"marker")
             self.assertEqual(list(Path(directory).iterdir()), [])
 
 

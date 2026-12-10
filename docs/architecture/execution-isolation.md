@@ -2,7 +2,7 @@
 
 **Phase 3C.1 recommendation for owner review · 10 December 2026.** Trial one backend on Linux x64. Use rootless runc to prepare a private OCI runtime bundle, and a transient systemd **user** service with a delegated cgroup v2 domain to own the invocation. Inspect the confined init and effective controls between `create` and `start`. This gives the host an opportunity to refuse release while every byte executed so far still belongs to the platform. The bundle is built from identified files. Running a container engine or pulling an image adds no necessary property to this first trial. [Proposed ADR-0011](../adr/0011-execution-isolation.md) · [OCI lifecycle](https://github.com/opencontainers/runtime-spec/blob/v1.2.1/runtime.md)
 
-**Phase 3C.2b.2, 10 December 2026.** PR #13 confirmed the hosted runc attachment mismatch. The owner retained direct rootless OCI and selected the installed distribution crun for the fixture experiment. Live admission, create and release await the reviewed hosted trial. [PR #13 evidence, cleanup and first OCI workload](oci-workload-lifecycle.md)
+**Phase 3C.2b.2, 10 December 2026.** PR #13 confirmed the hosted runc attachment mismatch. The owner retained direct rootless OCI and selected the installed distribution crun for the fixture experiment. PR #16 established admission and create, then encountered `EACCES` on the held init’s mount namespace. The revised fixture makes OCI start the admission point for a fixed platform helper. The host verifies that helper’s effective boundary and separately authorises one fixture payload release. Qualification of this sequence remains open. [Hosted evidence and trusted-helper trial](oci-workload-lifecycle.md)
 
 | Investigation | Result |
 | --- | --- |
