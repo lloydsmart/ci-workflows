@@ -1,16 +1,19 @@
 """Check executable identity and refusal without invoking a container runtime."""
 
+from contextlib import redirect_stdout
 import fcntl
 import hashlib
 import importlib.util
+import io
 import os
 from pathlib import Path
 import resource
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 source = Path(__file__).resolve().parents[1] / "scripts/oci_fixture_candidate.py"
@@ -60,6 +63,83 @@ class RuntimeIdentityTests(unittest.TestCase):
             with self.assertRaisesRegex(candidate.CandidateError, "candidate_files_mismatch"):
                 candidate.verify_candidate()
             launch.assert_not_called()
+
+
+class PackageQueryTests(unittest.TestCase):
+    status = "crun amd64 1.14.1-1 install ok installed"
+    ownership = "crun: /usr/bin/crun"
+
+    def exercise(self, kind, data, returns, outcome=None, launch_error=None, elapsed_ms=123):
+        expected = {"status": self.status, "ownership": self.ownership}[kind]
+        child = MagicMock()
+        child.wait.side_effect = returns
+
+        def launch(command, **kwargs):
+            if launch_error:
+                raise launch_error
+            self.assertEqual(command[0], "/usr/bin/dpkg-query")
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["preexec_fn"].args,
+                             (candidate.QUERY_DEADLINES[kind] + 2, candidate.QUERY_LIMIT + 1))
+            kwargs["stdout"].write(data)
+            return child
+
+        with (patch.object(subprocess, "Popen", side_effect=launch),
+              patch.object(candidate.time, "monotonic_ns", side_effect=[0, elapsed_ms * 1_000_000]),
+              redirect_stdout(io.StringIO()) as log):
+            if outcome:
+                code = "candidate_package_" + kind + "_" + outcome
+                with self.assertRaisesRegex(candidate.CandidateError, "^" + code + "$"):
+                    candidate.query(kind, {expected})
+            else:
+                candidate.query(kind, {expected})
+        rc = "unavailable" if launch_error else returns[-1]
+        self.assertEqual(log.getvalue().splitlines(), [
+            f"candidate_package_{kind}_elapsed_ms={min(elapsed_ms, 999999)}",
+            f"candidate_package_{kind}_returncode={rc}"])
+        if not launch_error:
+            self.assertEqual(child.wait.call_args_list[0].kwargs, {"timeout": candidate.QUERY_DEADLINES[kind]})
+        return child
+
+    def test_recognises_each_query_and_keeps_status_on_failure(self):
+        for kind, row in (("status", self.status), ("ownership", self.ownership)):
+            with self.subTest(kind=kind):
+                self.exercise(kind, (row + "\n").encode(), [0])
+                self.exercise(kind, b"", [1], "nonzero_exit").kill.assert_not_called()
+                self.exercise(kind, b"", [-signal.SIGTERM], "signal")
+                self.exercise(kind, b"", [], "executable_unavailable", FileNotFoundError())
+                self.exercise(kind, b"", [], "launch_failed", subprocess.SubprocessError())
+                self.exercise(kind, b"private diagnostic\xff\n", [0], "malformed")
+                self.exercise(kind, (row + "\n").encode() * 2, [0], "malformed")
+                self.exercise(kind, row.replace("crun", "wrong").encode() + b"\n", [0], "mismatch")
+                self.exercise(kind, b"x" * 8193, [-signal.SIGXFSZ], "output_limit")
+
+    def test_expiry_kills_and_reaps_and_reports_actual_status(self):
+        deadline = candidate.QUERY_DEADLINES["ownership"]
+        returns = [subprocess.TimeoutExpired("dpkg-query", deadline), -signal.SIGKILL]
+        child = self.exercise("ownership", b"", returns, "deadline", elapsed_ms=deadline * 1000)
+        child.kill.assert_called_once_with()
+        self.assertEqual(child.wait.call_count, 2)
+        self.exercise("ownership", b"", [-signal.SIGALRM], "signal", elapsed_ms=(deadline + 2) * 1000)
+        self.exercise("ownership", b"", [-signal.SIGALRM], "signal", elapsed_ms=1)
+
+    def test_package_budgets_are_independent_of_version_alarm(self):
+        self.assertEqual(candidate.QUERY_DEADLINES, {"status": 15, "ownership": 30})
+        with (patch.object(candidate, "bound_child") as bound,
+              patch.object(candidate, "restrict_runtime_signals")):
+            candidate.bound_version_child()
+        bound.assert_called_once_with(5, 1 << 20)
+
+    def test_child_arms_independent_kernel_limits(self):
+        with (patch.object(signal, "signal") as disposition,
+              patch.object(signal, "pthread_sigmask") as unblock,
+              patch.object(signal, "alarm") as alarm,
+              patch.object(resource, "setrlimit") as limit):
+            candidate.bound_child(32, 8193)
+        disposition.assert_called_once_with(signal.SIGALRM, signal.SIG_DFL)
+        unblock.assert_called_once_with(signal.SIG_UNBLOCK, {signal.SIGALRM})
+        alarm.assert_called_once_with(32)
+        limit.assert_called_once_with(resource.RLIMIT_FSIZE, (8193, 8193))
 
 
 class RuntimeSignalTests(unittest.TestCase):

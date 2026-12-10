@@ -7,7 +7,7 @@ permissions: {}
 jobs:
   fixture:
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - name: Qualify the fixed rootless crun fixture
         working-directory: ${{ runner.temp }}
@@ -50,8 +50,8 @@ jobs:
           }
           fetch_probe isolation-preflight.py 48fa228355dd7eadd4eebca458aec1da6cc859ad76c15a480856e0b4d5160cdf
           fetch_probe isolation-runtime-feasibility.py d669478e344641653cd40e8618cab29b6c664b7d9cc407fa30f49b1b2ecdbfba
-          fetch_probe oci_fixture_candidate.py ef3782b694459e79e0dc99b9c6b95e683cc5a9e6faca26448087664ac6246c90
+          fetch_probe oci_fixture_candidate.py 49d0b737e51d1ac4f2e15347dd651d2b6a830115292121c9dabcf0d08f7ac077
           fetch_probe oci_fixture_owner.py 48c4b7456f1c1b6deb0a3bc610269d4e000b4bbee87b87d4bfd267c5f26c2c40
           fetch_probe oci_fixture_formats.py 955c46ebdf23899ddb325c12be243f158ad148b92dd38abc06fc1a99101b7b62
-          fetch_probe oci-workload-lifecycle.py c6b2efd6d17bc86872e1e219ea5b51f6c6e1a60f38e2cde16499f15f8e74f816
+          fetch_probe oci-workload-lifecycle.py 44c4a9f880e7daeb106328565a21e6dff12c0231b02f7c494f7c412ddf874aaa
           /usr/bin/env -i /usr/bin/python3 -I -B "$probe_dir/oci-workload-lifecycle.py"

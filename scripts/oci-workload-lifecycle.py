@@ -397,12 +397,12 @@ def main():
            "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{uid}/bus"}
     props = ["Type=exec", "Delegate=cpu memory pids", "DelegateSubgroup=monitor",
              "CPUQuota=75%", "MemoryMax=192M", "MemorySwapMax=0", "TasksMax=40",
-             "RuntimeMaxSec=90s", "TimeoutStartSec=10s", "TimeoutStopSec=3s"]
+             "RuntimeMaxSec=140s", "TimeoutStartSec=10s", "TimeoutStopSec=3s"]
     # Manager owns the service deadline independently of this waiting client.
     cmd = ["/usr/bin/systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect",
            "--unit=" + unit, *["--property=" + p for p in props], "/usr/bin/env", "-i",
            "/usr/bin/python3", "-I", str(HERE), "--service", unit, str(uid), str(gid)]
-    signal.alarm(110)
+    signal.alarm(160)
     result = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     record("service_returncode", str(result.returncode))
     return result.returncode

@@ -2,10 +2,12 @@
 
 import ctypes
 import errno
+from functools import partial
 import fcntl
 import hashlib
 import os
 from pathlib import Path
+import re
 import resource
 import signal
 import stat
@@ -51,12 +53,12 @@ def read(path, limit):
     return data
 
 
-def bound_child():
-    # Kernel-owned deadline for this direct, non-forking package query/version print.
+def bound_child(seconds, file_limit):
+    # The kernel also enforces these bounds if the waiting parent is interrupted.
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
-    signal.alarm(5)
-    # Include the runtime's 424,112-byte self-copy in the per-file ceiling.
-    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, 1 << 20))
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+    signal.alarm(seconds)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
 
 
 def restrict_runtime_signals():
@@ -112,31 +114,70 @@ def restrict_runtime_signals():
 
 
 def bound_version_child():
-    bound_child()
+    bound_child(5, 1 << 20)  # Includes crun's sealed executable copy.
     restrict_runtime_signals()
 
 
-def query(*args):
+QUERY_DEADLINES = {"status": 15, "ownership": 30}
+QUERY_LIMIT = 8192
+PACKAGE_NAME = rb"[a-z0-9][a-z0-9+.-]*"
+QUERY_RECORDS = {
+    "status": PACKAGE_NAME + rb" [a-z0-9-]+ [0-9][A-Za-z0-9.+:~-]* [a-z-]+ [a-z-]+ [a-z-]+",
+    "ownership": PACKAGE_NAME + rb"(?::[a-z0-9-]+)?: /[A-Za-z0-9_./+-]+",
+}
+
+
+def query(kind, expected, *args):
+    deadline = QUERY_DEADLINES[kind]
+    prefix = "candidate_package_" + kind
+    started = time.monotonic_ns()
+    status = None
+    expired = False
     with tempfile.TemporaryFile() as out:
-        result = subprocess.run(("/usr/bin/dpkg-query", *args), cwd="/", env={"LC_ALL": "C"},
-                                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
-                                preexec_fn=bound_child)
-        require(result.returncode == 0, "candidate_packages_unavailable")
+        try:
+            try:
+                child = subprocess.Popen(("/usr/bin/dpkg-query", *args), cwd="/", env={"LC_ALL": "C"},
+                                         stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
+                                         preexec_fn=partial(bound_child, deadline + 2, QUERY_LIMIT + 1))
+            except (FileNotFoundError, PermissionError):
+                raise CandidateError(prefix + "_executable_unavailable") from None
+            except (OSError, subprocess.SubprocessError):
+                raise CandidateError(prefix + "_launch_failed") from None
+            with child:
+                try:
+                    status = child.wait(timeout=deadline)
+                except subprocess.TimeoutExpired:
+                    expired = True
+                    # A direct, unreaped child keeps its PID until this parent waits.
+                    child.kill()
+                    status = child.wait()
+        finally:
+            elapsed = (time.monotonic_ns() - started) // 1_000_000
+            print(f"{prefix}_elapsed_ms={min(elapsed, 999999)}", flush=True)
+            print(f"{prefix}_returncode={status if status is not None else 'unavailable'}", flush=True)
+
+        # Only the parent's timed wait proves expiry. A signal return alone
+        # cannot establish who sent it, even near the child alarm deadline.
+        require(not expired, prefix + "_deadline")
         out.seek(0)
-        lines = out.read(8193)
-    require(len(lines) <= 8192, "candidate_observation_oversize")
-    return set(lines.decode("ascii").splitlines())
+        data = out.read(QUERY_LIMIT + 1)
+    require(len(data) <= QUERY_LIMIT, prefix + "_output_limit")
+    require(status >= 0, prefix + "_signal")
+    require(status == 0, prefix + "_nonzero_exit")
+    rows = data.removesuffix(b"\n").split(b"\n")
+    require(data.endswith(b"\n") and len(set(rows)) == len(rows)
+            and all(re.fullmatch(QUERY_RECORDS[kind], row) for row in rows), prefix + "_malformed")
+    require(set(rows) == {row.encode("ascii") for row in expected}, prefix + "_mismatch")
 
 
 def package_files():
     versions = {package: version for package, version, _ in FILES.values()}
-    records = query("-W", "-f=${Package} ${Architecture} ${Version} ${Status}\\n",
-                    "--", *(package + ":amd64" for package in versions))
-    require(records == {f"{pkg} amd64 {ver} install ok installed" for pkg, ver in versions.items()},
-            "candidate_packages_mismatch")
+    expected_status = {f"{pkg} amd64 {ver} install ok installed" for pkg, ver in versions.items()}
+    query("status", expected_status, "-W", "-f=${Package} ${Architecture} ${Version} ${Status}\\n",
+          "--", *(package + ":amd64" for package in versions))
     expected_owners = {f"{pkg if path in (RUNTIME, PROFILE) else pkg + ':amd64'}: {path}"
                        for path, (pkg, _, _) in FILES.items()}
-    require(query("-S", "--", *map(str, FILES)) == expected_owners, "candidate_packages_mismatch")
+    query("ownership", expected_owners, "-S", "--", *map(str, FILES))
     for path, (_, _, digest) in FILES.items():
         require(path.resolve(strict=True) == path, "candidate_files_mismatch")
         for entry in (*path.parents, path):
