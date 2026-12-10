@@ -231,7 +231,11 @@ def verify_runtime_image(fd):
     seals = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL
     try:
         found = fcntl.fcntl(fd, fcntl.F_GET_SEALS)
-    except OSError:
+    except OSError as error:
+        # A different inode must support seals. An unreadable seal state
+        # leaves the executable identity unavailable.
+        if error.errno not in (errno.EINVAL, errno.ENOTTY):
+            raise
         raise CandidateError("candidate_executable_mismatch") from None
     require(found & seals == seals and st.st_size == RUNTIME.stat().st_size,
             "candidate_executable_mismatch")

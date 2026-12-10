@@ -1,9 +1,11 @@
 """Owner-dispatched, fixed OCI experiment. Run with the reviewed files and python -I."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+import errno
 import json
 import os
 from pathlib import Path
+import re
 import resource
 import runpy
 import select
@@ -105,33 +107,104 @@ def held_fd(stack, path, flags, directory=None):
     return fd
 
 
-def bounded_read(fd, maximum):
-    data = os.pread(fd, maximum + 1, 0)
-    require(len(data) <= maximum)
+def read_limited(stream, maximum):
+    # Buffered reads continue across short kernel reads up to the limit or EOF.
+    data = stream.read(maximum + 1)
+    if len(data) > maximum:
+        raise Observation("output_limit")
     return data
 
 
-def check_mounts(proc, root):
-    require(os.path.samestat(os.stat("root", dir_fd=proc), root.stat()))
-    with os.fdopen(os.open("mountinfo", os.O_RDONLY, dir_fd=proc), "rb") as stream:
-        rows = stream.read(65537)
-    require(len(rows) <= 65536)
+def bounded_read(fd, maximum):
+    with os.fdopen(os.dup(fd), "rb") as stream:
+        stream.seek(0)
+        return read_limited(stream, maximum)
+
+
+# Only fixed stage names, outcome codes and recognised errno names reach the log.
+@contextmanager
+def held_observation(role, stage):
+    key = role + "_init_" + stage
+    try:
+        yield
+    except OSError as error:
+        known = (errno.EACCES, errno.EPERM, errno.ENOENT, errno.ESRCH, errno.ENOTDIR,
+                 errno.ELOOP, errno.EINVAL, errno.EIO, errno.ENOSYS, errno.EOPNOTSUPP)
+        category = errno.errorcode[error.errno].lower() if error.errno in known else "other"
+        record(key, "unavailable_" + category)
+        raise Observation("evidence_unavailable") from None
+    except Observation as error:
+        record(key, error.args[0])
+        raise
+    except candidate.CandidateError:
+        # verify_runtime_image reports an executable identity mismatch.
+        record(key, "mismatch")
+        raise Observation("mismatch") from None
+    else:
+        record(key, "passed")
+
+
+def well_formed(condition):
+    if not condition:
+        raise Observation("malformed")
+
+
+def kernel_record(directory, name, maximum):
+    # A single pread on a proc seq_file can return only the first page.
+    with os.fdopen(os.open(name, os.O_RDONLY, dir_fd=directory), "rb") as stream:
+        return read_limited(stream, maximum)
+
+
+def check_mapping(data, identity):
+    rows = [line.split() for line in data.splitlines()]
+    well_formed(rows and all(len(row) == 3 and all(n.isdigit() for n in row) for row in rows))
+    require(rows == [[b"0", str(identity).encode(), b"1"]])
+
+
+def check_credentials(data):
+    well_formed(data.isascii())
+    caps = (b"CapEff", b"CapPrm", b"CapInh", b"CapBnd", b"CapAmb")
+    needed = (b"NSpid", b"NoNewPrivs", *caps)
+    fields = {}
+    for row in data.splitlines():
+        key, separator, value = row.partition(b":")
+        well_formed(key and separator)
+        if key in needed:
+            well_formed(key not in fields)
+            fields[key] = value.strip()
+    if any(key not in fields for key in needed):
+        raise Observation("field_unavailable")
+    pids = fields[b"NSpid"].split()
+    well_formed(pids and all(n.isdigit() for n in pids) and fields[b"NoNewPrivs"] in (b"0", b"1"))
+    well_formed(all(re.fullmatch(rb"[a-fA-F0-9]{1,16}", fields[key]) for key in caps))
+    require(pids[-1] == b"1" and fields[b"NoNewPrivs"] == b"1"
+            and all(int(fields[key], 16) == 0 for key in caps))
+
+
+def check_mounts(proc):
+    rows = kernel_record(proc, "mountinfo", 65536)
+    well_formed(rows and rows.isascii())
     mounts = {}
-    for row in rows.decode("ascii").splitlines():
-        location, fs = row.split(" - ")
-        fields = location.split()
+    for row in rows.splitlines():
+        location, separator, fs = row.partition(b" - ")
+        fields, filesystem = location.split(), fs.split()
+        well_formed(separator and len(fields) >= 6 and len(filesystem) == 3
+                    and fields[0].isdigit() and fields[1].isdigit()
+                    and re.fullmatch(rb"[0-9]+:[0-9]+", fields[2])
+                    and fields[3].startswith(b"/") and fields[4].startswith(b"/"))
         where = fields[4]
-        require(where not in mounts and not any(p.startswith(("shared:", "master:")) for p in fields[6:]))
-        require(where in ("/", "/dev", "/proc", "/formats")
-                or where.startswith(("/proc/", "/dev/")))
-        require(fs.split()[0] not in ("sysfs", "cgroup", "cgroup2", "securityfs", "debugfs", "tracefs"))
-        mounts[where] = (fs.split()[0], fields[5].split(","))
-    require("ro" in mounts["/"][1] and mounts["/proc"][0] == "proc"
-            and "ro" in mounts["/proc"][1] and mounts["/dev"][0] == "tmpfs"
-            and mounts["/formats"][0] == "binfmt_misc")
+        require(where not in mounts and not any(p.startswith((b"shared:", b"master:")) for p in fields[6:]))
+        require(where in (b"/", b"/dev", b"/proc", b"/formats")
+                or where.startswith((b"/proc/", b"/dev/")))
+        require(filesystem[0] not in (b"sysfs", b"cgroup", b"cgroup2", b"securityfs", b"debugfs", b"tracefs"))
+        mounts[where] = (filesystem[0], fields[5].split(b","))
+    require({b"/", b"/dev", b"/proc", b"/formats"} <= mounts.keys()
+            and b"ro" in mounts[b"/"][1] and mounts[b"/proc"][0] == b"proc"
+            and b"ro" in mounts[b"/proc"][1] and mounts[b"/dev"][0] == b"tmpfs"
+            and mounts[b"/formats"][0] == b"binfmt_misc")
 
 
-def check_interfaces(proc):
+def check_devices(proc):
     # crun may populate standard pseudo-devices in its private /dev. Check
     # their identities. There is no workload need for another device or socket.
     harmless = {"null": (1, 3), "zero": (1, 5), "full": (1, 7),
@@ -150,12 +223,49 @@ def check_interfaces(proc):
             else:
                 require(stat.S_ISDIR(info.st_mode) and name in ("pts", "shm")
                         and not os.listdir(held_fd(stack, name, os.O_DIRECTORY, dev)))
-        net = held_fd(stack, "net/dev", os.O_RDONLY, proc)
-        # proc seq_files can return a short read. Read through EOF here.
-        with os.fdopen(os.dup(net), "rb") as interfaces:
-            data = interfaces.read(4097)
-        require(len(data) <= 4096 and [line.split(b":")[0].strip()
-                for line in data.splitlines()[2:]] == [b"lo"])
+
+
+def check_network(proc):
+    rows = kernel_record(proc, "net/dev", 4096).splitlines()
+    well_formed(len(rows) >= 2 and rows[0].split() == [b"Inter-|", b"Receive", b"|", b"Transmit"]
+                and [part.split() for part in rows[1].split(b"|")] == [
+                    [b"face"], b"bytes packets errs drop fifo frame compressed multicast".split(),
+                    b"bytes packets errs drop fifo colls carrier compressed".split()])
+    names = []
+    for row in rows[2:]:
+        name, separator, counters = row.rpartition(b":")
+        values = counters.split()
+        well_formed(name.strip() and separator and len(values) == 16 and all(n.isdigit() for n in values))
+        names.append(name.strip())
+    require(names == [b"lo"])
+
+
+def check_fifo_reader(proc, fds, original):
+    # crun closes its sync socket just after acknowledging create. Resample
+    # once if an entry vanished, requiring a positive reader in the fresh list.
+    try:
+        inspect_descriptors(proc, fds, original)
+    except FileNotFoundError:
+        inspect_descriptors(proc, fds, original)
+
+
+def inspect_descriptors(proc, fds, original):
+    names = os.listdir(fds)
+    if len(names) > 128:
+        raise Observation("output_limit")
+    for name in names:
+        well_formed(re.fullmatch(r"[0-9]+", name))
+        if os.path.samestat(original, os.stat(name, dir_fd=fds)):
+            info = kernel_record(proc, "fdinfo/" + name, 4096)
+            flags = [line[6:].strip() for line in info.splitlines() if line.startswith(b"flags:")]
+            if not flags:
+                raise Observation("field_unavailable")
+            well_formed(len(flags) == 1 and re.fullmatch(rb"[0-7]{1,12}", flags[0]))
+            mode = int(flags[0], 8)
+            if (mode & (os.O_ACCMODE | os.O_PATH)) == os.O_RDONLY:
+                require(os.path.samestat(original, os.stat(name, dir_fd=fds)))
+                return
+    raise Observation("mismatch")
 
 
 class Container:
@@ -221,6 +331,7 @@ class Container:
             return bounded_read(report.fileno(), 4096)
 
     def inspect(self, stack, membership):
+        self.barrier = None
         state = json.loads(self.invoke("state"))
         pid = state["pid"]
         require(type(pid) is int and pid > 1 and self.pidfile.read_bytes().strip() == str(pid).encode()
@@ -237,31 +348,40 @@ class Container:
         require(bounded_read(group, 4096).splitlines() == expected_group)
         record(self.role + "_init_membership", "passed")
         for name in NAMESPACES.values():
-            inode = os.stat("ns/" + name, dir_fd=proc)
-            require(not os.path.samestat(inode, os.stat("/proc/self/ns/" + name)))
-        # The observer is in the service user namespace, including when the
-        # runtime created this init beneath the synthetic ancestor.
+            with held_observation(self.role, "namespace_" + name):
+                inode = os.stat("ns/" + name, dir_fd=proc)
+                require(not os.path.samestat(inode, os.stat("/proc/self/ns/" + name)))
+        # Kernel ID maps are relative to the observing service user namespace.
         for name, identity in (("uid_map", os.getuid()), ("gid_map", os.getgid())):
-            mapping = bounded_read(held_fd(stack, name, os.O_RDONLY, proc), 4096)
-            require(mapping.split() == [b"0", str(identity).encode(), b"1"])
-        status = dict(row.split(":", 1) for row in bounded_read(
-            held_fd(stack, "status", os.O_RDONLY, proc), 16384).decode("ascii").splitlines())
-        require(status["NSpid"].split()[-1] == "1" and status["NoNewPrivs"].strip() == "1")
-        require(all(int(status[key], 16) == 0 for key in ("CapEff", "CapPrm", "CapInh", "CapBnd", "CapAmb")))
-        candidate.verify_runtime_image(held_fd(stack, "exe", os.O_RDONLY, proc))
-        label = bounded_read(held_fd(stack, "attr/apparmor/current", os.O_RDONLY, proc), 4096)
-        require(label.rstrip(b"\0\n") == b"crun (unconfined)")
-        check_mounts(proc, self.root)
-        check_interfaces(proc)
-        # O_PATH neither releases the init nor keeps a readable FIFO endpoint.
-        gate = held_fd(stack, self.fifo, os.O_PATH | os.O_NOFOLLOW)
-        original = os.fstat(gate)
-        require(stat.S_ISFIFO(original.st_mode))
-        fds = held_fd(stack, "fd", os.O_DIRECTORY | os.O_RDONLY, proc)
-        names = os.listdir(fds)
-        require(len(names) <= 128 and any(os.path.samestat(original, os.stat(name, dir_fd=fds))
-                                          for name in names))
-        require(not observer.poll(0))
+            with held_observation(self.role, name):
+                check_mapping(kernel_record(proc, name, 4096), identity)
+        with held_observation(self.role, "credentials"):
+            check_credentials(kernel_record(proc, "status", 16384))
+        with held_observation(self.role, "runtime_image"):
+            candidate.verify_runtime_image(held_fd(stack, "exe", os.O_RDONLY, proc))
+        with held_observation(self.role, "apparmor_label"):
+            raw = kernel_record(proc, "attr/apparmor/current", 4096)
+            label = raw.removesuffix(b"\0").removesuffix(b"\n")
+            well_formed(label and b"\0" not in label and b"\n" not in label)
+            require(label == b"crun (unconfined)")
+        with held_observation(self.role, "root"):
+            require(os.path.samestat(os.stat("root", dir_fd=proc), self.root.stat()))
+        with held_observation(self.role, "mounts"):
+            check_mounts(proc)
+        with held_observation(self.role, "devices"):
+            check_devices(proc)
+        with held_observation(self.role, "network"):
+            check_network(proc)
+        with held_observation(self.role, "fifo_identity"):
+            # O_PATH neither releases the init nor keeps a readable FIFO endpoint.
+            gate = held_fd(stack, self.fifo, os.O_PATH | os.O_NOFOLLOW)
+            original = os.fstat(gate)
+            require(stat.S_ISFIFO(original.st_mode))
+        with held_observation(self.role, "descriptors"):
+            fds = held_fd(stack, "fd", os.O_DIRECTORY | os.O_RDONLY, proc)
+            check_fifo_reader(proc, fds, original)
+        with held_observation(self.role, "liveness"):
+            require(not observer.poll(0))
         self.barrier = observer, gate, group, expected_group
         record(self.role + "_init_holds_release_fifo", "passed")
         return proc, observer
