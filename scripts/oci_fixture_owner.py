@@ -190,42 +190,47 @@ def run_trial(domain, callback, *, timeout=8.0):
     """
     check(0 < timeout <= 20, "invalid_timeout")
     with held_scope(domain) as (path, controls):
-        _, leaf, kill, events = controls
-        gate, writer = os.pipe2(os.O_CLOEXEC)
-        deadline = time.monotonic() + timeout
-        try:
-            pid = os.fork()
-        except BaseException:
-            os.close(gate)
-            os.close(writer)
-            raise
-        if pid == 0:
-            worker(gate, writer, controls, path, callback)
+        return run_held(path, controls, callback, timeout)
+
+
+def run_held(path, controls, callback, timeout):
+    """Admit one worker. The caller already holds the original empty scope."""
+    _, leaf, kill, events = controls
+    gate, writer = os.pipe2(os.O_CLOEXEC)
+    deadline = time.monotonic() + timeout
+    try:
+        pid = os.fork()
+    except BaseException:
         os.close(gate)
-        pidfd = None
+        os.close(writer)
+        raise
+    if pid == 0:
+        worker(gate, writer, controls, path, callback)
+    os.close(gate)
+    pidfd = None
+    try:
+        # Single-threaded parent, default SIGCHLD, direct unreaped child
+        # gated on a private pipe. Its PID cannot be recycled for this write.
+        pidfd = os.pidfd_open(pid)
+        admission = open_at(leaf, "cgroup.procs", os.O_WRONLY)
         try:
-            # Single-threaded parent, default SIGCHLD, direct unreaped child
-            # gated on a private pipe. Its PID cannot be recycled for this write.
-            pidfd = os.pidfd_open(pid)
-            admission = open_at(leaf, "cgroup.procs", os.O_WRONLY)
-            try:
-                write_once(admission, str(pid).encode("ascii"))
-            finally:
-                os.close(admission)
-            check(membership(pid) == path and populated(events), "worker_placement")
-            check(remaining_ms(deadline) > 0, "setup_timeout")
-            write_once(writer, b"G")
-            exited = wait_worker(pidfd, deadline)
-            occupied = populated(events)
+            write_once(admission, str(pid).encode("ascii"))
         finally:
-            # EOF refuses any worker still at its gate, including on parent
-            # loss before admission. No other outside process can send a token.
-            os.close(writer)
-            try:
-                terminate(kill, events)
-            finally:
-                code = reap(pid, pidfd)
-        return TrialResult("exited" if exited else "timeout", code, occupied)
+            os.close(admission)
+        check(membership(pid) == path and populated(events), "worker_placement")
+        check(remaining_ms(deadline) > 0, "setup_timeout")
+        write_once(writer, b"G")
+        exited = wait_worker(pidfd, deadline)
+        occupied = populated(events)
+    finally:
+        # EOF refuses any worker still at its gate, including on parent
+        # loss before admission. No other outside process can send a token.
+        os.close(writer)
+        try:
+            terminate(kill, events)
+        finally:
+            code = reap(pid, pidfd)
+    return TrialResult("exited" if exited else "timeout", code, occupied)
 
 
 def rehearse_fault(domain, case):

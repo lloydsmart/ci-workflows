@@ -25,6 +25,7 @@ STEP = textwrap.dedent(WORKFLOW.split("        run: |\n", 1)[1])
 class Dispatch(unittest.TestCase):
     def test_only_owner_dispatch_on_the_reviewed_platform_reaches_fetch(self):
         guard = STEP.split("probe_dir=", 1)[0].replace("$(/usr/bin/uname -r)", "$FIXTURE_KERNEL")
+        guard = guard.replace("$(/usr/bin/systemctl --system show --property=Version --value)", "$FIXTURE_MANAGER")
         sha = "a" * 40
         environment = dict(GITHUB_REPOSITORY="lloydsmart/ci-workflows", GITHUB_REF="refs/heads/main",
                            GITHUB_ACTOR="lloydsmart", GITHUB_TRIGGERING_ACTOR="lloydsmart",
@@ -32,7 +33,7 @@ class Dispatch(unittest.TestCase):
                            GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_SHA=sha, GITHUB_WORKFLOW_SHA=sha,
                            RUNNER_OS="Linux", RUNNER_ARCH="X64", RUNNER_ENVIRONMENT="github-hosted",
                            ImageOS="ubuntu24", ImageVersion="20261129.29.1", GITHUB_RUN_ID="1",
-                           GITHUB_RUN_ATTEMPT="1", FIXTURE_KERNEL="7.0.0-1018-aws")
+                           GITHUB_RUN_ATTEMPT="1", FIXTURE_KERNEL="7.0.0-1018-aws", FIXTURE_MANAGER="255.4-1ubuntu8.19")
         for field in (None, *environment):
             with self.subTest(field=field):
                 env = environment if field is None else {**environment, field: "!"}

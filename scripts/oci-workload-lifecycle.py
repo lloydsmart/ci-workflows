@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve()
 sys.dont_write_bytecode = True
@@ -22,6 +23,8 @@ import oci_fixture_formats as formats
 import oci_fixture_helper as helper
 import oci_fixture_observer as evidence
 import oci_fixture_owner as owner
+import oci_fixture_supervision as supervision
+import oci_fixture_qualification as qualification
 
 # Reuse the verified PR #13 platform helpers and its original native marker.
 previous = runpy.run_path(str(HERE.with_name("isolation-runtime-feasibility.py")))
@@ -60,7 +63,7 @@ def control(key, operation, *args, **kwargs):
     except pf.Unavailable:
         record(key, "evidence_unavailable")
         raise
-    except (owner.OwnerError, candidate.CandidateError, formats.FormatError, evidence.ObserverError) as error:
+    except (owner.OwnerError, candidate.CandidateError, formats.FormatError, evidence.ObserverError, supervision.SupervisionError) as error:
         record(key, str(error))
         raise
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
@@ -72,8 +75,8 @@ def control(key, operation, *args, **kwargs):
 
 def configuration(role, uid, gid):
     ancestor = role == "ancestor"
-    require(role in ("ancestor", "refusal", "withheld", "workload"))
-    return {
+    require(role in ("ancestor", "refusal", "withheld", "workload", "supervised"))
+    config = {
         "ociVersion": "1.0.2",
         "root": {"path": "rootfs", "readonly": True},
         "process": {"args": ["/gate", formats.ANCESTOR_ARG if ancestor else formats.CHILD_ARG], "cwd": "/", "env": [],
@@ -105,6 +108,17 @@ def configuration(role, uid, gid):
                             {"names": ["sendmsg", "recvmsg", "shutdown"], "action": "SCMP_ACT_ALLOW",
                              "args": [{"index": 0, "value": 3, "op": "SCMP_CMP_EQ"}]}]}}}
 
+    if role == "supervised":
+        config["process"]["args"][1] = "/leader"
+        config["mounts"].append({"destination": "/scratch", "source": "tmpfs", "type": "tmpfs",
+                                 "options": ["nodev", "nosuid", "noexec", "size=32768", "nr_inodes=16"]})
+        config["linux"]["seccomp"]["syscalls"][0]["names"] += ["fork", "wait4", "nanosleep"]
+        config["linux"]["seccomp"]["syscalls"].append({
+            "names": ["mmap"], "action": "SCMP_ACT_ALLOW",
+            "args": [{"index": 2, "value": 3, "op": "SCMP_CMP_EQ"},
+                     {"index": 3, "value": 34, "op": "SCMP_CMP_EQ"}]})
+    return config
+
 
 def held_fd(stack, path, flags, directory=None):
     fd = os.open(path, flags | os.O_CLOEXEC, dir_fd=directory)
@@ -129,7 +143,11 @@ def bounded_read(fd, maximum):
 class Container:
     """One private bundle, output file and start decision, all owned by this worker."""
 
-    def __init__(self, base, role, parent_ns=None):
+    def __init__(self, base, role, parent_ns=None, *, load=None):
+        require((role == "supervised") == (load is not None))
+        self.load = load
+        self.writers = None
+        self.interrupted_create = False
         self.role = role
         self.bundle = base / role
         self.bundle.mkdir()
@@ -140,7 +158,7 @@ class Container:
         self.parent_ns = parent_ns
         uid, gid = (os.getuid(), os.getgid()) if parent_ns is None else (0, 0)
         config = configuration(role, uid, gid)
-        formats.populate(self.root, role == "ancestor", previous["marker_elf"]())
+        formats.populate(self.root, role == "ancestor", previous["marker_elf"](), load)
         (self.bundle / "config.json").write_text(json.dumps(config), encoding="ascii")
         self.state = self.bundle / "state"
         self.state.mkdir()
@@ -186,6 +204,8 @@ class Container:
                 if guest != 3:
                     os.close(guest)
             candidate.restrict_runtime_signals()
+            if self.interrupted_create:
+                supervision.trace(0, 0)  # TRACEME, before exec of the fixed create command
 
         passed = set() if self.parent_ns is None else {self.parent_ns}
         if guest is not None:
@@ -193,12 +213,14 @@ class Container:
         record(self.role + "_" + operation + "_requested", "yes")
         with (tempfile.TemporaryFile() as report, self.output.open("ab") as output,
               tempfile.TemporaryFile() as errors, open(f"/proc/self/fd/{errors.fileno()}", "ab") as error_writer):
-            result = subprocess.run(command, cwd=self.bundle,
+            piped = self.writers if operation == "create" else None
+            launch = supervision.interrupt_create if self.interrupted_create else subprocess.run
+            result = launch(command, cwd=self.bundle,
                                     env={"PATH": "/dev/null", "LC_ALL": "C"},
-                                    stdin=subprocess.DEVNULL, stderr=error_writer,
-                                    stdout=output if operation == "create" else report,
+                                    stdin=subprocess.DEVNULL, stderr=piped[1] if piped else error_writer,
+                                    stdout=piped[0] if piped else (output if operation == "create" else report),
                                     pass_fds=tuple(passed),
-                                    preexec_fn=prepare, check=False)
+                                    preexec_fn=prepare)
             if result.returncode != 0:
                 record(self.role + "_" + operation + "_returncode", str(result.returncode))
                 # Only classify an exact diagnostic from the packaged command.
@@ -251,14 +273,21 @@ class Container:
         self.phase = "verifying"
         self.check_waiting()
         target = formats.ANCESTOR_ARG if self.role == "ancestor" else formats.CHILD_ARG
+        if self.load is not None:
+            target = "/leader"
         handles = evidence.observe(stack, self.channel, self.pid, self.proc, self.root, target,
-                                   self.membership, self.pidfd, self.created_filters + 1)
+                                   self.membership, self.pidfd, self.created_filters + 1, self.load)
         self.check_waiting()
         if self.role == "ancestor":
             registry = formats.ancestor_registry(stack, handles, host)
         elif self.role == "workload":
             require(ancestor is not None)
             registry = formats.child_registry(stack, handles, host, ancestor)
+        elif self.load is not None:
+            self.target_stat = os.fstat(handles["payload"])
+            if self.load == "scratch":
+                self.scratch = held_fd(stack, "scratch", formats.DIR | os.O_NOFOLLOW, handles["root"])
+            registry = formats.private_registry(stack, handles, host, host, readonly=True)
         else:
             require(self.role == "withheld")
             registry = formats.private_registry(stack, handles, host, host, readonly=True)
@@ -270,7 +299,7 @@ class Container:
         return registry
 
     def release_payload(self):
-        require(self.phase == "verified" and self.role in ("ancestor", "workload"))
+        require(self.phase == "verified" and self.role in ("ancestor", "workload", "supervised"))
         self.phase = "spent"
         self.check_waiting()
         require(self.channel.send(evidence.RELEASE) == len(evidence.RELEASE))
@@ -428,6 +457,7 @@ def service_domain(unit):
 
 
 def service(unit, uid, gid):
+    deadline = time.monotonic() + 135  # Retain margin inside the existing 140 s unit.
     control("service_identity", service_identity, uid, gid)
     control("service_inputs", service_inputs, uid)
     domain = control("delegated_service", service_domain, unit)
@@ -442,6 +472,11 @@ def service(unit, uid, gid):
                 control(case + "_recovery", owner.rehearse_fault, domain, case)
             for refusal in (True, False):
                 checked_case(domain, host, refusal)
+            for case in (*qualification.CASES, "coordinator_loss", "interrupted_create"):
+                require(time.monotonic() + 20 < deadline)
+                control(case + "_qualification", qualification.qualify_one, Container, domain, host, record, case)
+            require(time.monotonic() + 48 < deadline)
+            control("owner_loss_sibling_recovery", qualification.recovery_pair, Container, domain, host, record)
         finally:
             control("host_registry_unchanged", host.verify_unchanged)
     record("fixture_lifecycle", "passed")

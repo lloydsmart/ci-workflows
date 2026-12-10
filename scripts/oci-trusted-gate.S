@@ -25,8 +25,13 @@ _start:
     mov rdi, [rsp + 16]
     lea rsi, [rip + probe_name]
     call equal
-    jne fail
     lea r15, [rip + probe_name]
+    je setup
+    mov rdi, [rsp + 16]
+    lea rsi, [rip + leader_name]
+    call equal
+    jne fail
+    lea r15, [rip + leader_name]
 setup:
     /* All fields of msghdr and its padding start at zero. */
     sub rsp, space
@@ -190,10 +195,48 @@ fixed_path:
     mov edi, channel
     call close_fd
 
+released:
+    /* Only the supervised fixture forks. PID 1 closes all its descriptors
+     * and reaps the namespace. The host observes the fork before either task
+     * continues. The direct child owns the verified CLOEXEC target. */
+    lea rax, [rip + leader_name]
+    cmp rax, r15
+    jne original_filter
+    mov eax, 57                      /* fork */
+    syscall
+    test rax, rax
+    js fail
+    jz leader_filter
+    xor edi, edi
+    mov esi, -1
+    call close_fds
+reap:
+    mov edi, -1
+    xor esi, esi
+    xor edx, edx
+    xor r10d, r10d
+    mov eax, 61                      /* wait4(-1) */
+    syscall
+    test rax, rax
+    jg reap
+    cmp rax, -4                      /* EINTR */
+    je reap
+    cmp rax, -10                     /* ECHILD */
+    jne fail
+    xor edi, edi
+    mov eax, 60
+    syscall
+
+leader_filter:
+    lea rax, [rip + load_filter]
+    mov WORD PTR [rsp], (load_end - load_filter) / 8
+    jmp install_filter
+original_filter:
     /* Stack an allowlist dedicated to the final fixtures. No communication,
      * poll, seccomp installation, socket creation or management syscall. */
     mov WORD PTR [rsp], (filter_end - filter) / 8
     lea rax, [rip + filter]
+install_filter:
     mov [rsp + 8], rax
     mov edi, 1                       /* SECCOMP_SET_MODE_FILTER */
     xor esi, esi
@@ -222,8 +265,19 @@ execute:
     mov rsi, rsp                     /* fixed argv, including argv[0] */
     mov eax, 59                      /* execve, no shell fallback */
     syscall
+    /* Only interpreted by the host if there was no kernel exec event. */
+    cmp rax, -8                      /* ENOEXEC */
+    je bad_format
+    cmp rax, -2                      /* ENOENT on the already-held ELF */
+    jne fail
+    mov edi, 122
+    jmp exit_error
+bad_format:
+    mov edi, 121
+    jmp exit_error
 fail:
     mov edi, 1
+exit_error:
     mov eax, 60
     syscall
     ud2
@@ -279,6 +333,7 @@ receive:
     ret
 
 gate_name: .asciz "/gate"
+leader_name: .asciz "/leader"
 probe_name: .asciz "/probe"
 sample_name: .asciz "/sample"
 fd_directory: .asciz "/proc/self/fd"
@@ -361,3 +416,34 @@ ambient:
 allow:
     stmt 0x06, 0x7fff0000            /* ALLOW subject to inherited filters */
 filter_end:
+
+/* Final finite-load fixture policy. No sockets, signals, ptrace, new
+ * namespaces, manager access or executable mappings. */
+load_filter:
+    stmt 0x20, 4
+    match 0xc000003e, load_native
+    stmt 0x06, 0x80000000
+load_native:
+    stmt 0x20, 0
+    match 1, load_allow              /* write */
+    match 3, load_allow              /* close */
+    match 35, load_allow             /* nanosleep */
+    match 57, load_allow             /* fork */
+    match 59, load_allow             /* execve */
+    match 60, load_allow             /* exit */
+    match 61, load_allow             /* wait4 */
+    match 257, load_allow            /* openat */
+    match 14, load_allow             /* rt_sigprocmask */
+    match 9, load_mmap
+    stmt 0x06, 0x50001
+load_mmap:
+    stmt 0x20, 32                    /* PROT_READ | PROT_WRITE */
+    match 3, load_flags
+    stmt 0x06, 0x50001
+load_flags:
+    stmt 0x20, 40                    /* MAP_PRIVATE | MAP_ANONYMOUS */
+    match 0x22, load_allow
+    stmt 0x06, 0x50001
+load_allow:
+    stmt 0x06, 0x7fff0000
+load_end:

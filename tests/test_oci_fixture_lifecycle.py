@@ -32,7 +32,8 @@ class Lifecycle(unittest.TestCase):
         pins = re.findall(r"^          fetch_probe ([\w.-]+) ([0-9a-f]{64})$", workflow, re.M)
         names = {"isolation-preflight.py", "isolation-runtime-feasibility.py", "oci_fixture_formats.py",
                  "oci_fixture_owner.py", "oci_fixture_candidate.py", "oci_fixture_helper.py",
-                 "oci_fixture_observer.py", "oci-workload-lifecycle.py", "oci_fixture_prepare.py"}
+                 "oci_fixture_observer.py", "oci-workload-lifecycle.py", "oci_fixture_prepare.py",
+                 "oci_fixture_loads.py", "oci_fixture_supervision.py", "oci_fixture_qualification.py"}
         self.assertEqual(set(name for name, _ in pins), names)
         self.assertEqual(len(pins), len(names))
         for name, digest in pins:

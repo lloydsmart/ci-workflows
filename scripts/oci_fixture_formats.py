@@ -11,6 +11,7 @@ import re
 import stat
 
 import oci_fixture_helper as helper_image
+import oci_fixture_loads as loads
 
 
 HOST = "/proc/sys/fs/binfmt_misc"
@@ -117,6 +118,9 @@ def exclude_fixture_handlers(host, marker, helper):
     host.verify_unchanged()
     # fexecve on crun's self-copy presents a decimal fd through /dev/fd or
     # libc's /proc/self/fd fallback. Every possible descriptor has no suffix.
+    for case in (*loads.TEXT, "bad_format", "missing_loader"):
+        payload = loads.image(case)
+        exclude_host_match(host.records, {b"/leader": payload, b"/proc/self/fd/13": payload})
     exclude_host_match(host.records, {b"/usr/bin/crun": runtime, b"/dev/fd/0": runtime,
                                       b"/proc/self/fd/0": runtime, b"/sample": SAMPLE,
                                       b"/gate": helper, b"/probe": probe, b"/proc/self/fd/13": probe,
@@ -256,12 +260,15 @@ def probe_elf():
     return helper_image.native_elf(PROBE_TEXT)
 
 
-def populate(root: Path, ancestor: bool, marker: bytes):
+def populate(root: Path, ancestor: bool, marker: bytes, load=None):
     require(hashlib.sha256(marker).hexdigest() == MARKER_SHA256, "interpreter_digest")
     helper = helper_image.helper_elf()
     require(hashlib.sha256(helper).hexdigest() == helper_image.HELPER_SHA256, "helper_digest")
     files = {"sample": SAMPLE, "interpreter": marker, "gate": helper}
-    if not ancestor:
+    if load is not None:
+        files["leader"] = loads.image(load)
+        (root / "scratch").mkdir()
+    elif not ancestor:
         probe = probe_elf()
         require(hashlib.sha256(probe).hexdigest() == PROBE_SHA256, "format_probe_digest")
         files["probe"] = probe
