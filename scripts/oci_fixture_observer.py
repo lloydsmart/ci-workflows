@@ -12,6 +12,7 @@ import socket
 import stat
 import struct
 import time
+from typing import NamedTuple
 
 import oci_fixture_candidate as candidate
 import oci_fixture_formats as formats
@@ -34,6 +35,14 @@ MASKED_PATHS = MASKED_DIRECTORIES + MASKED_FILES
 DEVICES = {"null": (1, 3), "zero": (1, 5), "full": (1, 7),
            "random": (1, 8), "urandom": (1, 9), "tty": (5, 0)}
 DEVICE_MOUNTS = {os.fsencode("/dev/" + name) for name in DEVICES}
+
+
+MOUNT_ROLES = {b"/": "root", b"/proc": "proc", b"/dev": "dev", b"/formats": "registry",
+               **{os.fsencode(p): "directory_mask" for p in MASKED_DIRECTORIES},
+               **{os.fsencode(p): "file_mask" for p in MASKED_FILES},
+               **{p: "device" for p in DEVICE_MOUNTS}}
+DEVICE_LINKS = {"fd": "/proc/self/fd", "stdin": "/proc/self/fd/0", "stdout": "/proc/self/fd/1",
+                "stderr": "/proc/self/fd/2", "ptmx": "pts/ptmx", "core": "/proc/kcore"}
 
 
 class ObserverError(ValueError):
@@ -184,45 +193,87 @@ def check_namespaces(fds):
                 os.close(owner)
 
 
+class Mount(NamedTuple):
+    mount_id: bytes
+    parent_id: bytes
+    device: bytes  # mountinfo major:minor of the superblock (st_dev, not st_rdev)
+
+    def matches(self, fd):
+        dev = os.fstat(fd).st_dev
+        return (formats.mount_id(fd) == self.mount_id
+                and self.device == f"{os.major(dev)}:{os.minor(dev)}".encode("ascii"))
+
+
+def check_propagation(optional, role):
+    # Both representations isolate propagation. Never skip an unknown optional
+    # field or log a peer group, path, source or unrecognised token.
+    if optional in ([], [b"unbindable"]):
+        return
+    for tag in ("shared", "master", "propagate_from"):
+        if any(re.fullmatch(tag.encode() + rb":[1-9][0-9]*", item) for item in optional):
+            raise ObserverError("helper_mount_" + tag + "_" + role)
+    raise ObserverError("helper_mount_optional_" + role)
+
+
 def check_mounts(data, ancestor):
-    mounts = {}
+    # Remounts change the flags of the same mount. This fixed bundle creates
+    # exactly one mount per destination. No hidden layer has a release contract.
+    required = {b"/", b"/proc", b"/dev", b"/formats"} | DEVICE_MOUNTS
+    device_fs = (b"devtmpfs", b"tmpfs")
+    restrictions = {
+        "root": (None, b"ro", set()),
+        "proc": ((b"proc",), b"ro", {b"nodev", b"nosuid", b"noexec"}),
+        "dev": ((b"tmpfs",), b"rw", {b"nosuid", b"noexec"}),
+        "registry": ((b"binfmt_misc",), b"rw" if ancestor else b"ro", {b"nodev", b"nosuid", b"noexec"}),
+        "directory_mask": ((b"tmpfs",), b"ro", set()),
+        "file_mask": (device_fs, b"ro", set()),
+        "device": (device_fs, None, {b"nosuid", b"noexec"}),
+    }
+    mounts, ids = {}, set()
     for row in data.splitlines():
         location, separator, fs = row.partition(b" - ")
         fields, filesystem = location.split(), fs.split()
-        check(separator and len(fields) >= 6 and len(filesystem) == 3 and fields[0].isdigit()
-              and fields[1].isdigit() and re.fullmatch(rb"[0-9]+:[0-9]+", fields[2])
+        check(separator and len(fields) >= 6 and len(filesystem) == 3
+              and all(re.fullmatch(rb"0|[1-9][0-9]*", n) for n in fields[:2])
+              and re.fullmatch(rb"(?:0|[1-9][0-9]*):(?:0|[1-9][0-9]*)", fields[2])
               and fields[3].startswith(b"/") and fields[4].startswith(b"/"), "helper_mount_record")
-        where = fields[4]
-        flags = set(fields[5].split(b","))
-        check(where not in mounts and len(fields) == 6 and flags & {b"ro", b"rw"} in ({b"ro"}, {b"rw"})
-              and filesystem[0] not in (b"sysfs", b"cgroup", b"cgroup2", b"securityfs", b"debugfs", b"tracefs"),
-              "helper_mount_boundary")
-        mounts[where] = (filesystem[0], flags, fields[0], fields[1])
-    required = {b"/": (None, {b"ro"}), b"/dev": (b"tmpfs", {b"nosuid", b"noexec"}),
-                b"/proc": (b"proc", {b"ro", b"nodev", b"nosuid", b"noexec"}),
-                b"/formats": (b"binfmt_misc", {b"rw" if ancestor else b"ro", b"nodev", b"nosuid", b"noexec"})}
-    for path, (fs, flags) in required.items():
-        check(path in mounts and (fs is None or fs == mounts[path][0]) and flags <= mounts[path][1],
-              "helper_required_mount")
-    mask_dirs = {os.fsencode(path) for path in MASKED_DIRECTORIES}
-    mask_files = {os.fsencode(path) for path in MASKED_FILES}
-    for path, (fs, flags, _, parent) in mounts.items():
-        if path == b"/":
-            continue
-        if path in required:
-            parent_path = b"/"
-        else:
-            parent_path = path.rpartition(b"/")[0]
-            if path in mask_dirs:
-                check(fs == b"tmpfs" and b"ro" in flags, "helper_directory_mask")
-            elif path in mask_files:
-                check(fs in (b"tmpfs", b"devtmpfs") and b"ro" in flags, "helper_file_mask")
-            else:
-                check(path in DEVICE_MOUNTS and fs in (b"tmpfs", b"devtmpfs"), "helper_unexpected_mount")
-        check(parent == mounts[parent_path][2], "helper_mount_parent")
-    ids = {path: values[2] for path, values in mounts.items()}
-    check(len(set(ids.values())) == len(ids), "helper_mount_identity")
-    return ids
+        ident, parent, dev, fs_root, where = fields[:5]
+        role = MOUNT_ROLES.get(where, "unknown")
+        if where in mounts:
+            other = mounts[where]
+            if parent == other.mount_id or other.parent_id == ident:
+                raise ObserverError("helper_mount_stack_" + role)
+            raise ObserverError("helper_mount_duplicate_point_" + role)
+        check(ident not in ids, "helper_mount_duplicate_id_" + role)
+        check_propagation(fields[6:], role)
+        fs_type, _, super_options = filesystem
+        if fs_type in (b"sysfs", b"cgroup", b"cgroup2", b"securityfs", b"debugfs", b"tracefs"):
+            raise ObserverError("helper_mount_prohibited_" + fs_type.decode("ascii") + "_" + role)
+        check(role != "unknown", "helper_unexpected_mount")
+        allowed_fs, access, security = restrictions[role]
+        check(allowed_fs is None or fs_type in allowed_fs, "helper_mount_filesystem_" + role)
+        if role in ("dev", "proc", "registry", "directory_mask"):
+            check(fs_root == b"/", "helper_mount_subdirectory_" + role)
+        flags = fields[5].split(b",")
+        super_flags = super_options.split(b",")
+        for options in (flags, super_flags):
+            check(options.count(b"ro") + options.count(b"rw") == 1, "helper_mount_access_" + role)
+        check(access is None or access in flags, "helper_mount_access_" + role)
+        check(access != b"rw" or b"rw" in super_flags, "helper_mount_access_" + role)
+        check(security.issubset(flags), "helper_mount_flags_" + role)
+        mounts[where] = Mount(ident, parent, dev)
+        ids.add(ident)
+
+    check(required <= mounts.keys(), "helper_required_mount")
+    root = mounts[b"/"]
+    # The root's parent is itself or lies outside the helper's root. Every
+    # other mount must be attached directly to its reviewed parent.
+    check(root.parent_id == root.mount_id or root.parent_id not in ids, "helper_mount_parent_root")
+    for path, mount in mounts.items():
+        if path != b"/":
+            parent_path = path.rpartition(b"/")[0] or b"/"
+            check(mount.parent_id == mounts[parent_path].mount_id, "helper_mount_parent_" + MOUNT_ROLES[path])
+    return mounts
 
 
 def check_masks(root, mounts):
@@ -236,8 +287,9 @@ def check_masks(root, mounts):
             check(name not in mounts, "helper_missing_mask")
             continue
         try:
-            check(mounts.get(name) == formats.mount_id(fd)
-                  and os.fstatvfs(fd).f_flag & os.ST_RDONLY, "helper_missing_mask")
+            check(name in mounts, "helper_missing_mask")
+            check(mounts[name].matches(fd), "helper_mask_mount_identity")
+            check(os.fstatvfs(fd).f_flag & os.ST_RDONLY, "helper_mask_writable")
             st = os.fstat(fd)
             if path in MASKED_DIRECTORIES:
                 check(stat.S_ISDIR(st.st_mode), "helper_directory_mask")
@@ -255,41 +307,49 @@ def check_masks(root, mounts):
 
 
 def check_devices(root, mounts):
-    links = {"fd": "/proc/self/fd", "stdin": "/proc/self/fd/0", "stdout": "/proc/self/fd/1",
-             "stderr": "/proc/self/fd/2", "ptmx": "pts/ptmx", "core": "/proc/kcore"}
     with ExitStack() as stack:
         dev = os.open("dev", formats.DIR | os.O_NOFOLLOW, dir_fd=root)
         stack.callback(os.close, dev)
         limits = os.fstatvfs(dev)
-        check(formats.mount_id(dev) == mounts[b"/dev"] and 0 < limits.f_blocks * limits.f_frsize <= 65536,
-              "helper_dev_tmpfs")
-        entries = set(os.listdir(dev))
-        bound = {path for path in mounts if path in DEVICE_MOUNTS}
-        check(bound <= {os.fsencode("/dev/" + name) for name in entries}, "helper_device_mount")
+        check(mounts[b"/dev"].matches(dev), "helper_dev_mount_identity")
+        check(os.fstat(dev).st_dev != os.stat("/dev").st_dev, "helper_dev_host_filesystem")
+        check(0 < limits.f_blocks * limits.f_frsize <= 65536, "helper_dev_tmpfs")
+        required = DEVICES.keys() | DEVICE_LINKS.keys()
+        allowed = required | {"pts", "shm"}
+        with os.scandir(dev) as listing:
+            entries = {e.name for e in itertools.islice(listing, len(allowed) + 1)}
+        check(required <= entries <= allowed, "helper_device_inventory")
         for name in entries:
             path = os.fsencode("/dev/" + name)
             item = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dev)
             stack.callback(os.close, item)
-            check(formats.mount_id(item) == mounts.get(path, mounts[b"/dev"]), "helper_device_mount")
             info = os.fstat(item)
-            if stat.S_ISCHR(info.st_mode):
-                check(DEVICES.get(name) == (os.major(info.st_rdev), os.minor(info.st_rdev))
-                      and (path not in bound or os.path.samestat(info, os.stat(path))), "helper_device")
-            elif stat.S_ISLNK(info.st_mode):
-                check(path not in bound and links.get(name) == os.readlink(name, dir_fd=dev), "helper_device_link")
+            if name in DEVICES:
+                # With CLONE_NEWUSER and no OCI devices the packaged runtime
+                # bind-mounts all six host nodes, even for the nested child.
+                check(path in mounts and mounts[path].matches(item), "helper_device_mount")
+                check(stat.S_ISCHR(info.st_mode) and DEVICES[name] == (os.major(info.st_rdev), os.minor(info.st_rdev))
+                      and os.path.samestat(info, os.stat(path)), "helper_device")
+                continue
+            check(mounts[b"/dev"].matches(item), "helper_device_mount")
+            if name in DEVICE_LINKS:
+                check(stat.S_ISLNK(info.st_mode) and DEVICE_LINKS[name] == os.readlink(name, dir_fd=dev),
+                      "helper_device_link")
             else:
-                check(stat.S_ISDIR(info.st_mode) and name in ("pts", "shm"), "helper_device_entry")
+                check(stat.S_ISDIR(info.st_mode), "helper_device_entry")
                 child = os.open(name, formats.DIR | os.O_NOFOLLOW, dir_fd=dev)
                 stack.callback(os.close, child)
-                check(not os.listdir(child), "helper_device_directory")
+                with os.scandir(child) as children:
+                    check(next(children, None) is None, "helper_device_directory")
 
 
 def check_network(data):
     rows = data.splitlines()
-    check(len(rows) == 3 and rows[0].split() == [b"Inter-|", b"Receive", b"|", b"Transmit"]
+    check(len(rows) >= 2 and rows[0].split() == [b"Inter-|", b"Receive", b"|", b"Transmit"]
           and [part.split() for part in rows[1].split(b"|")] == [
               [b"face"], b"bytes packets errs drop fifo frame compressed multicast".split(),
               b"bytes packets errs drop fifo colls carrier compressed".split()], "helper_network_record")
+    check(len(rows) == 3, "helper_network_interfaces")
     name, sep, counters = rows[2].partition(b":")
     check(name.strip() == b"lo" and sep and len(counters.split()) == 16
           and all(v.isdigit() for v in counters.split()), "helper_network_interfaces")
@@ -333,9 +393,11 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
         check(os.path.samestat(os.stat(path, dir_fd=rootfd, follow_symlinks=False), os.fstat(fds[name])),
               "helper_proc_file_" + name)
     mounts = check_mounts(read_record(fds["mountinfo"], 65536), payload_name == "/sample")
-    check(formats.mount_id(rootfd) == mounts[b"/"] and formats.mount_id(fds["formats"]) == mounts[b"/formats"]
-          and os.path.samestat(os.stat("formats", dir_fd=rootfd, follow_symlinks=False), os.fstat(fds["formats"]))
-          and all(formats.mount_id(fds[name]) == mounts[b"/proc"] for name in proc_files), "helper_mount_identity")
+    check(mounts[b"/"].matches(rootfd), "helper_root_mount_identity")
+    check(mounts[b"/formats"].matches(fds["formats"])
+          and os.path.samestat(os.stat("formats", dir_fd=rootfd, follow_symlinks=False), os.fstat(fds["formats"])),
+          "helper_registry_mount_identity")
+    check(all(mounts[b"/proc"].matches(fds[name]) for name in proc_files), "helper_proc_mount_identity")
     check_masks(rootfd, mounts)
     check_devices(rootfd, mounts)
     check_network(read_record(fds["network"], 4096))

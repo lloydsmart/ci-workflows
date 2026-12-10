@@ -90,7 +90,7 @@ class Lifecycle(unittest.TestCase):
             self.assertNotIn("hooks", config)
             self.assertNotIn("annotations", config)
             self.assertNotIn("cgroupsPath", config["linux"])
-            self.assertEqual(config["linux"]["rootfsPropagation"], "private")
+            self.assertNotIn("rootfsPropagation", config["linux"])
             self.assertTrue(all(set(x) == {"type"} for x in config["linux"]["namespaces"]))
             mounts = {x["destination"]: x for x in config["mounts"]}
             self.assertEqual(set(mounts), {"/dev", "/proc", "/formats"})

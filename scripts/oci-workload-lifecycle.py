@@ -89,7 +89,8 @@ def configuration(role, uid, gid):
             {"destination": "/formats", "source": "binfmt_misc", "type": "binfmt_misc",
              "options": ["rw" if ancestor else "ro", "nosuid", "nodev", "noexec"]}],
         "linux": {
-            "rootfsPropagation": "private",
+            # crun 1.14.1 defaults to MS_PRIVATE | MS_REC before setup and
+            # after pivot. Explicit OCI "private" would affect only the root.
             "namespaces": [{"type": kind} for kind in NAMESPACES],
             "uidMappings": [{"containerID": 0, "hostID": uid, "size": 1}],
             "gidMappings": [{"containerID": 0, "hostID": gid, "size": 1}],
