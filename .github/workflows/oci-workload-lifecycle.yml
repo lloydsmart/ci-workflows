@@ -50,8 +50,8 @@ jobs:
           }
           fetch_probe isolation-preflight.py 48fa228355dd7eadd4eebca458aec1da6cc859ad76c15a480856e0b4d5160cdf
           fetch_probe isolation-runtime-feasibility.py d669478e344641653cd40e8618cab29b6c664b7d9cc407fa30f49b1b2ecdbfba
-          fetch_probe oci_fixture_candidate.py 49d0b737e51d1ac4f2e15347dd651d2b6a830115292121c9dabcf0d08f7ac077
+          fetch_probe oci_fixture_candidate.py d96b43b57e105d8b97284e0b8140ce35b533008285dc27a05095d1c51cb09eb0
           fetch_probe oci_fixture_owner.py 48c4b7456f1c1b6deb0a3bc610269d4e000b4bbee87b87d4bfd267c5f26c2c40
           fetch_probe oci_fixture_formats.py 955c46ebdf23899ddb325c12be243f158ad148b92dd38abc06fc1a99101b7b62
-          fetch_probe oci-workload-lifecycle.py 44c4a9f880e7daeb106328565a21e6dff12c0231b02f7c494f7c412ddf874aaa
+          fetch_probe oci-workload-lifecycle.py 2753790af1371dddd485a21da15d082dd5d5f11278c67887a8011b21a6f83431
           /usr/bin/env -i /usr/bin/python3 -I -B "$probe_dir/oci-workload-lifecycle.py"

@@ -1,6 +1,7 @@
 """Decision tests for the fixed lifecycle, without a runtime or workload."""
 
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stdout
+import errno
 from hashlib import sha256
 import importlib.util
 import io
@@ -115,3 +116,223 @@ class Lifecycle(unittest.TestCase):
                 output.write_bytes(contents)
                 with self.assertRaises(trial.Observation):
                     trial.check_result("refusal", base, trial.owner.TrialResult("exited", 0, populated))
+
+
+class HeldInit(unittest.TestCase):
+    """Exercise the real inspection and worker failure path with synthetic kernel records."""
+
+    def setUp(self):
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.tmp = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        self.proc = self.tmp / "proc"
+        self.proc.mkdir()
+        for subdir in ("ns", "fd", "fdinfo", "attr/apparmor", "net"):
+            (self.proc / subdir).mkdir(parents=True)
+        for name in trial.NAMESPACES.values():
+            (self.proc / "ns" / name).touch()
+        self.status = (b"Name:\tcrun\nNSpid:\t123 1\nNoNewPrivs:\t1\n"
+                       b"CapEff: 0\nCapPrm: 0\nCapInh: 0\nCapBnd: 0\nCapAmb: 0\n")
+        self.network = (b"Inter-| Receive | Transmit\n"
+                        b" face |bytes packets errs drop fifo frame compressed multicast"
+                        b"|bytes packets errs drop fifo colls carrier compressed\n"
+                        b"lo:" + b" 0" * 16 + b"\n")
+        self.mounts = b"".join(
+            f"{i} 1 0:1 / {path} {mode} - {fs} source rw\n".encode()
+            for i, (path, mode, fs) in enumerate((
+                ("/", "ro", "ext4"), ("/dev", "rw", "tmpfs"),
+                ("/proc", "ro", "proc"), ("/formats", "rw", "binfmt_misc")), start=1))
+        self.files = {"cgroup": b"0::/trial\n", "status": self.status, "mountinfo": self.mounts,
+                      "uid_map": f"0 {os.getuid()} 1\n".encode(), "gid_map": f"0 {os.getgid()} 1\n".encode(),
+                      "exe": b"synthetic runtime", "attr/apparmor/current": b"crun (unconfined)\n",
+                      "net/dev": self.network, "fdinfo/4": b"flags:\t02004000\n"}
+
+        original = trial.held_fd
+
+        def held(stack, path, flags, directory=None):
+            if path == f"/proc/{os.getpid()}":
+                path = self.proc
+            return original(stack, path, flags, directory)
+
+        self.stack.enter_context(patch.object(trial, "held_fd", held))
+        self.stack.enter_context(patch.object(trial.candidate, "RUNTIME", self.proc / "exe"))
+        self.report = self.tmp / "report"
+        self.start = self.tmp / "start"
+
+    def prepare(self, c):
+        for name, data in self.files.items():
+            (self.proc / name).write_bytes(data)
+        for name, target in (("root", c.root), ("fd/4", c.fifo)):
+            path = self.proc / name
+            path.unlink(missing_ok=True)
+            path.symlink_to(target)
+        c.pidfile.write_text(str(os.getpid()))
+        c.fifo.parent.mkdir()
+        os.mkfifo(c.fifo, 0o600)
+
+    def state(self, c):
+        return json.dumps({"id": c.role, "bundle": str(c.bundle), "status": "created",
+                           "pid": os.getpid()}).encode()
+
+    def check_failure(self, stage, outcome, change):
+        # Use the real owner fork, pidfd, terminate, reap and checked_case.
+        # Only placement and the simulated pre-kill population need stand-ins.
+        def invoke(c, operation):
+            if operation == "create":
+                self.prepare(c)
+                change(c)
+            elif operation == "state":
+                return self.state(c)
+            elif operation == "start":
+                self.start.touch()
+                self.fail("unexpected release")
+
+        with ExitStack() as stack:
+            scope = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=self.tmp)))
+            (scope / "cgroup.procs").touch()
+            kill = stack.enter_context((scope / "kill").open("wb", buffering=0))
+            (scope / "events").write_bytes(b"populated 0\n")
+            events = stack.enter_context((scope / "events").open("rb"))
+            leaf = os.open(scope, os.O_DIRECTORY)
+            stack.callback(os.close, leaf)
+            parent = os.dup(leaf)
+            stack.callback(os.close, parent)
+            controls = parent, leaf, kill.fileno(), events.fileno()
+            for name in ("kill", "events"):
+                (scope / name).rename(scope / ("original_" + name))
+            (scope / "kill").touch()
+            (scope / "events").write_bytes(b"populated 1\n")
+            populated = trial.owner.populated
+            samples = iter([True, True])
+            stack.enter_context(patch.object(trial.owner, "held_scope", return_value=nullcontext(("/trial", controls))))
+            stack.enter_context(patch.object(trial.owner, "membership", return_value="/trial"))
+
+            def sample_population(fd):
+                value = next(samples, None)
+                return populated(fd) if value is None else value
+
+            stack.enter_context(patch.object(trial.owner, "populated", sample_population))
+            stack.enter_context(patch.object(trial.Container, "invoke", invoke))
+            stack.enter_context(redirect_stdout(stack.enter_context(self.report.open("w"))))
+            with self.assertRaisesRegex(trial.Observation, "^incomplete$"):
+                trial.checked_case(scope, None, False)
+            self.assertEqual((scope / "original_kill").read_bytes(), b"1")
+            self.assertEqual((scope / "kill").read_bytes(), b"")
+        log = self.report.read_text().splitlines()
+        self.assertIn("ancestor_init_" + stage + "=" + outcome, log)
+        self.assertIn("workload_original_subtree_cleanup=passed", log)
+        self.assertIn("workload_outcome=incomplete", log)
+        self.assertFalse(self.start.exists())
+        self.assertNotIn("ancestor_held_init=passed", log)
+        self.assertNotIn("fixture_lifecycle=passed", log)
+        self.assertNotIn("private-sentinel", self.report.read_text())
+
+    def test_each_observation_blocks_release_and_cleans_the_original_scope(self):
+        def write(name, data):
+            return lambda c: (self.proc / name).write_bytes(data)
+
+        def wrong_root(c):
+            (self.proc / "root").unlink()
+            (self.proc / "root").symlink_to(self.tmp)
+
+        def wrong_image(c):
+            # A different, ordinary inode cannot match the reviewed runtime.
+            self.stack.enter_context(patch.object(trial.candidate, "RUNTIME", c.output))
+
+        def unreadable_seals(c):
+            wrong_image(c)
+            self.stack.enter_context(patch.object(trial.candidate.fcntl, "fcntl",
+                                                 side_effect=PermissionError(errno.EPERM, "private-sentinel")))
+
+        def exited_during_inspection(c):
+            observer = Mock()
+            observer.poll.side_effect = [[], [(0, 1)]]
+            self.stack.enter_context(patch.object(trial.select, "poll", return_value=observer))
+
+        def wrong_fifo(c):
+            c.fifo.unlink()
+            c.fifo.touch()
+
+        cases = [
+            ("uid_map", "mismatch", write("uid_map", b"0 123 2\n")),
+            ("gid_map", "malformed", write("gid_map", b"private-sentinel")),
+            ("credentials", "field_unavailable", write("status", b"NSpid: 1\n")),
+            ("credentials", "malformed", write("status", self.status + b"CapEff: private-sentinel\n")),
+            ("credentials", "mismatch", write("status", self.status.replace(b"CapBnd: 0", b"CapBnd: 1"))),
+            ("runtime_image", "mismatch", wrong_image),
+            ("runtime_image", "unavailable_eperm", unreadable_seals),
+            ("apparmor_label", "malformed", write("attr/apparmor/current", b"crun (unconfined)\n\n")),
+            ("apparmor_label", "mismatch", write("attr/apparmor/current", b"private-sentinel")),
+            ("root", "mismatch", wrong_root),
+            ("mounts", "malformed", write("mountinfo", b"1 - private-sentinel")),
+            ("mounts", "mismatch", write("mountinfo", self.mounts.replace(b"/proc ro", b"/proc rw"))),
+            ("devices", "mismatch", lambda c: (c.root / "dev/private-sentinel").touch()),
+            ("network", "malformed", write("net/dev", self.network.rsplit(b"lo:", 1)[0] + b"lo\n")),
+            ("network", "mismatch", write("net/dev", self.network.replace(b"lo:", b"eth0:"))),
+            ("fifo_identity", "mismatch", wrong_fifo),
+            ("descriptors", "unavailable_enoent", lambda c: (self.proc / "fdinfo/4").unlink()),
+            ("descriptors", "malformed", write("fdinfo/4", b"flags: 018\n")),
+            ("descriptors", "mismatch", write("fdinfo/4", f"flags: {os.O_PATH:o}\n".encode())),
+            ("descriptors", "mismatch", write("fdinfo/4", b"flags: 01\n")),
+            ("liveness", "mismatch", exited_during_inspection),
+            ("credentials", "output_limit", write("status", b"X" * 16385)),
+        ]
+        for ns in trial.NAMESPACES.values():
+            cases.append(("namespace_" + ns, "unavailable_enoent",
+                          lambda c, ns=ns: (self.proc / "ns" / ns).unlink()))
+        for stage, outcome, change in cases:
+            with self.subTest(stage=stage, outcome=outcome):
+                self.check_failure(stage, outcome, change)
+                for ns in trial.NAMESPACES.values():
+                    (self.proc / "ns" / ns).touch()
+
+    def test_crun_closing_a_descriptor_after_create_requires_a_fresh_positive_sample(self):
+        container = trial.Container(self.tmp, "workload")
+        self.prepare(container)
+        proc = trial.held_fd(self.stack, self.proc, os.O_DIRECTORY)
+        fds = trial.held_fd(self.stack, "fd", os.O_DIRECTORY, proc)
+        original = container.fifo.stat()
+        with patch.object(os, "listdir", side_effect=[["5", "4"], ["4"]]) as samples:
+            trial.check_fifo_reader(proc, fds, original)
+            self.assertEqual(samples.call_count, 2)
+        with (patch.object(os, "listdir", side_effect=[["5", "4"], []]),
+              self.assertRaisesRegex(trial.Observation, "^mismatch$")):
+            trial.check_fifo_reader(proc, fds, original)
+
+    def test_reinspection_revokes_old_release_on_a_denied_namespace(self):
+        container = trial.Container(self.tmp, "workload")
+        self.prepare(container)
+        with (patch.object(container, "invoke", return_value=self.state(container)) as invoke,
+              redirect_stdout(io.StringIO()) as log):
+            _, observer = container.inspect(self.stack, "/trial")
+            with (patch.object(os, "stat", side_effect=PermissionError(errno.EACCES, "private-sentinel")),
+                  self.assertRaisesRegex(trial.Observation, "^evidence_unavailable$")):
+                container.inspect(self.stack, "/trial")
+            self.assertIn("workload_init_namespace_mnt=unavailable_eacces", log.getvalue())
+            self.assertNotIn("private-sentinel", log.getvalue())
+            with self.assertRaises(trial.Observation):
+                container.release(observer)
+            self.assertEqual([call.args for call in invoke.call_args_list], [("state",), ("state",)])
+
+    def test_complete_synthetic_inspection_issues_one_release(self):
+        c = trial.Container(self.tmp, "workload")
+        self.prepare(c)
+        with (patch.object(c, "invoke", return_value=self.state(c)) as invoke,
+              redirect_stdout(io.StringIO())):
+            _, observer = c.inspect(self.stack, "/trial")
+            c.release(observer)
+            with self.assertRaises(trial.Observation):
+                c.release(observer)
+            self.assertEqual([call.args for call in invoke.call_args_list], [("state",), ("start",)])
+
+    def test_short_kernel_reads_include_the_whole_record_and_detect_overflow(self):
+        class ShortReads(io.BytesIO):
+            def readinto(self, target):
+                return super().readinto(memoryview(target)[:3])
+        for limit in (5, 6):
+            with io.BufferedReader(ShortReads(b"abcdef")) as stream:
+                if limit == 5:
+                    with self.assertRaisesRegex(trial.Observation, "^output_limit$"):
+                        trial.read_limited(stream, limit)
+                else:
+                    self.assertEqual(trial.read_limited(stream, limit), b"abcdef")
