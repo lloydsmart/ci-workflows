@@ -34,6 +34,8 @@ jobs:
       - run: npm run build
       - run: npm run bundle:check
       - run: npm test
+      - name: Test the experimental OCI fixture controls
+        run: /usr/bin/python3 -I -B -m unittest discover -s tests -p 'test_oci_fixture*.py'
       - name: Exercise the native action entry point
         uses: ./
         with:
