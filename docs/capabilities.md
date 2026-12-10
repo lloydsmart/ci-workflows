@@ -1,6 +1,6 @@
 # Capability catalogue
 
-The Phase 2C registry declares the ten capability identities below. Each names a check with its own applicability and impact contract. Even when two capabilities share a candidate tool, they can have different scopes and policy. Upstream suitability, safe invocation, tool provisioning and consumer verification belong to later phases. [Module registry and impact](architecture/module-registry-and-impact.md) · [Module decision](adr/0005-capability-modules.md)
+The Phase 2C registry declares the ten capability identities below. Each names a check with its own applicability and impact contract. Even when two capabilities share a candidate tool, they can have different scopes and policy. Phase 3B provisions two candidate tools. Upstream suitability for each invocation and consumer verification require later integration. [Platform tool catalogue](architecture/tool-catalogue.md) [Module registry and impact](architecture/module-registry-and-impact.md) · [Module decision](adr/0005-capability-modules.md)
 
 ## v0.1.0 candidates
 
