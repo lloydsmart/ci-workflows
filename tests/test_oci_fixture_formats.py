@@ -23,12 +23,12 @@ class FormatControls(unittest.TestCase):
             code = Path(directory) / "probe.text"
             env = {"LC_ALL": "C"}
             subprocess.run(["/usr/bin/as", "--64", "-o", obj, str(SCRIPTS / "oci-format-probe.S")],
-                           env=env, check=True, timeout=3)
+                           env=env, check=True, timeout=30)
             result = subprocess.run(["/usr/bin/readelf", "-r", obj], env=env, capture_output=True,
-                                    check=True, timeout=3)
+                                    check=True, timeout=30)
             self.assertEqual(result.stdout.strip(), b"There are no relocations in this file.")
             subprocess.run(["/usr/bin/objcopy", "-O", "binary", "--only-section=.text", obj, str(code)],
-                           env=env, check=True, timeout=3)
+                           env=env, check=True, timeout=30)
             self.assertEqual(formats.PROBE_TEXT, code.read_bytes())
         self.assertEqual(hashlib.sha256(formats.probe_elf()).hexdigest(), formats.PROBE_SHA256)
         for line in formats.NEGATIVE.splitlines(keepends=True):

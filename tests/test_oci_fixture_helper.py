@@ -3,6 +3,7 @@
 from array import array
 from contextlib import ExitStack, contextmanager
 import ctypes
+import errno
 import fcntl
 import hashlib
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -22,13 +24,57 @@ import oci_fixture_helper as helper
 def assemble(source, directory):
     obj, code = directory / "fixture.o", directory / "fixture.text"
     env = {"LC_ALL": "C"}
-    subprocess.run(["/usr/bin/as", "--64", "-o", obj, source], env=env, check=True, timeout=3)
-    relocs = subprocess.check_output(["/usr/bin/readelf", "-r", obj], env=env, timeout=3)
+    subprocess.run(["/usr/bin/as", "--64", "-o", obj, source], env=env, check=True, timeout=30)
+    relocs = subprocess.check_output(["/usr/bin/readelf", "-r", obj], env=env, timeout=30)
     if relocs.strip() != b"There are no relocations in this file.":
         raise AssertionError("fixture contains relocations")
     subprocess.run(["/usr/bin/objcopy", "-O", "binary", "--only-section=.text", obj, code],
-                   env=env, check=True, timeout=3)
+                   env=env, check=True, timeout=30)
     return code.read_bytes()
+
+
+def require_apparmor_record():
+    # Match the helper's openat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC).
+    # It transfers the descriptor without reading or interpreting the label.
+    path = "/proc/self/attr/apparmor/current"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError as error:
+        unsupported = (errno.ENOENT, errno.ENOTDIR, errno.ENODEV, errno.EOPNOTSUPP,
+                       errno.EACCES, errno.EPERM)
+        if os.environ.get("GITHUB_ACTIONS") == "true" or error.errno not in unsupported:
+            raise
+        raise unittest.SkipTest(f"cannot open {path} ({errno.errorcode[error.errno]})") from error
+    os.close(fd)
+
+
+class AppArmorPrerequisite(unittest.TestCase):
+    def test_success_needs_only_an_open_and_close(self):
+        with patch.object(os, "open", return_value=19) as opened, patch.object(os, "close") as closed:
+            require_apparmor_record()
+        opened.assert_called_once_with("/proc/self/attr/apparmor/current", os.O_RDONLY | os.O_CLOEXEC)
+        closed.assert_called_once_with(19)
+
+    def test_missing_or_denied_interface_is_only_skipped_locally(self):
+        for code in (errno.ENOENT, errno.ENOTDIR, errno.ENODEV, errno.EOPNOTSUPP, errno.EACCES, errno.EPERM):
+            for hosted in ("false", "true"):
+                failure = OSError(code, "fixture")
+                with (self.subTest(code=code, hosted=hosted), patch.dict(os.environ, GITHUB_ACTIONS=hosted),
+                      patch.object(os, "open", side_effect=failure)):
+                    if hosted == "true":
+                        with self.assertRaises(OSError) as result:
+                            require_apparmor_record()
+                        self.assertIs(result.exception, failure)
+                    else:
+                        with self.assertRaisesRegex(unittest.SkipTest, errno.errorcode[code]):
+                            require_apparmor_record()
+
+    def test_unexpected_local_error_fails(self):
+        with (patch.dict(os.environ, GITHUB_ACTIONS="false"),
+              patch.object(os, "open", side_effect=OSError(errno.EIO, "fixture")),
+              self.assertRaises(OSError) as result):
+            require_apparmor_record()
+        self.assertEqual(result.exception.errno, errno.EIO)
 
 
 def child_filter():
@@ -182,7 +228,8 @@ class TrustedGate(unittest.TestCase):
         # Use the exact classic BPF bytes from the reviewed ELF, independently
         # of the unavailable transport on restricted local hosts.
         assemble(SCRIPTS / "oci-trusted-gate.S", self.directory)
-        syms = subprocess.check_output(["/usr/bin/nm", str(self.directory / "fixture.o")], timeout=3)
+        syms = subprocess.check_output(["/usr/bin/nm", str(self.directory / "fixture.o")],
+                                       env={"LC_ALL": "C"}, timeout=30)
         offsets = {name: int(addr, 16) for addr, _, name in
                    (line.split() for line in syms.splitlines())}
         rules = helper.HELPER_TEXT[offsets[b"filter"]:offsets[b"filter_end"]]
@@ -258,6 +305,7 @@ class TrustedGate(unittest.TestCase):
         self.assertEqual(os.fstat(output.fileno()).st_size, 0)
 
     def test_live_release_uses_held_bytes_and_only_stdio(self):
+        require_apparmor_record()
         self.require_transport()
         with self.start() as (s, p, out):
             self.observe(s, p, out)
@@ -288,6 +336,7 @@ class TrustedGate(unittest.TestCase):
         self.assertCountEqual(names, [b".", b"..", b"0", b"1", b"2", b"3"])
 
     def test_refuses_invalid_duplicate_truncated_missing_or_extra_rights(self):
+        require_apparmor_record()
         self.require_transport()
         for packets in ([], [b""], [b"OCI1RU"], [b"OCI1RUX"], [b"OCI1RUNx"],
                         [b"OCI1RUN"] * 2, [b"OCI1RUN", b""], ["rights"]):
@@ -304,6 +353,7 @@ class TrustedGate(unittest.TestCase):
                 self.assertEqual(os.fstat(out.fileno()).st_size, 0)
 
     def test_timeout_and_coordinator_loss_refuse(self):
+        require_apparmor_record()
         self.require_transport()
         for lost in (True, False):
             with self.subTest(lost=lost), self.start() as (s, p, out):
