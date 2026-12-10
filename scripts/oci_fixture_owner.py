@@ -167,13 +167,17 @@ def reap(pid, pidfd):
 def worker(gate, writer, controls, path, callback):
     try:
         os.close(writer)
+        # The verifier can read membership from the original leaf throughout
+        # the trial. The worker drops the directory and administrative handles
+        # before admission. The membership reader is close-on-exec.
+        members = open_at(controls[1], "cgroup.procs", os.O_RDONLY)
         for fd in controls:
             os.close(fd)
         token = os.read(gate, 1)
         os.close(gate)
         if token != b"G" or membership("self") != path:
             os._exit(125)
-        os._exit(callback(path))
+        os._exit(callback(path, members))
     except BaseException:
         os._exit(125)
 
@@ -229,7 +233,8 @@ def rehearse_fault(domain, case):
     check(case in ("creator_failure", "creator_timeout"), "unknown_fault")
     reader, writer = os.pipe2(os.O_CLOEXEC)
     with os.fdopen(reader, "rb", buffering=0) as observation:
-        def creator(path):
+        def creator(path, members):
+            os.close(members)
             ready, notify = os.pipe2(os.O_CLOEXEC)
             if os.fork() == 0:
                 os.close(ready)

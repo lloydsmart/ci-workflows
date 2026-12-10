@@ -51,7 +51,9 @@ jobs:
           fetch_probe isolation-preflight.py 48fa228355dd7eadd4eebca458aec1da6cc859ad76c15a480856e0b4d5160cdf
           fetch_probe isolation-runtime-feasibility.py d669478e344641653cd40e8618cab29b6c664b7d9cc407fa30f49b1b2ecdbfba
           fetch_probe oci_fixture_candidate.py d96b43b57e105d8b97284e0b8140ce35b533008285dc27a05095d1c51cb09eb0
-          fetch_probe oci_fixture_owner.py 48c4b7456f1c1b6deb0a3bc610269d4e000b4bbee87b87d4bfd267c5f26c2c40
-          fetch_probe oci_fixture_formats.py 955c46ebdf23899ddb325c12be243f158ad148b92dd38abc06fc1a99101b7b62
-          fetch_probe oci-workload-lifecycle.py 2753790af1371dddd485a21da15d082dd5d5f11278c67887a8011b21a6f83431
+          fetch_probe oci_fixture_owner.py fc55ba125f67ef74a36a64ecfddcce2b2cf2bbe8c41ecc00f0506e93f50550a3
+          fetch_probe oci_fixture_helper.py ec53146cc388288538b18fa615937c86adf26f74b038f7f9968ef8dd43ba23b5
+          fetch_probe oci_fixture_formats.py 3be51811615004e3de2d05c8a8d749155606bc475d635c6593945bd9b2c3aaf8
+          fetch_probe oci_fixture_observer.py 8d38d1db921f6460efca5f47993aed5eca9385a1a4d708905814fce569c860d4
+          fetch_probe oci-workload-lifecycle.py 392d8792357b56ac448b13f1d7be51c797b95651fd3047eb5c2de63677e0668e
           /usr/bin/env -i /usr/bin/python3 -I -B "$probe_dir/oci-workload-lifecycle.py"

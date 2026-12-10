@@ -68,7 +68,7 @@ class AdmissionTests(unittest.TestCase):
         self.stack.enter_context(patch.object(owner, "terminate", terminate))
         self.stack.enter_context(patch.object(owner, "populated", return_value=True))
 
-    def callback(self, path):
+    def callback(self, path, members):
         if path != self.path:
             return 90
         for fd in self.controls:
@@ -78,6 +78,8 @@ class AdmissionTests(unittest.TestCase):
                 if error.errno == errno.EBADF:
                     continue
             return 91
+        if os.get_inheritable(members) or os.pread(members, 64, 0) != str(os.getpid()).encode():
+            return 92
         self.marker.write_bytes(b"callback")
         return 42
 
@@ -116,7 +118,7 @@ class AdmissionTests(unittest.TestCase):
             return wait(pidfd, deadline)
 
         with patch.object(owner, "wait_worker", timeout_once):
-            result = owner.run_trial(self.directory, lambda _: signal.pause())
+            result = owner.run_trial(self.directory, lambda *_: signal.pause())
         self.assertEqual(result, owner.TrialResult("timeout", -signal.SIGKILL, True))
         self.assertEqual(self.actions, ["scope_open", "membership", "cleanup", "scope_close"])
 
