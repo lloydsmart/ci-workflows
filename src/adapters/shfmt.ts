@@ -7,7 +7,7 @@ export const shfmtTool = selectTool("shfmt", "3.12.0", "linux", "x64");
 export const shfmtPath = "-check file";
 export const shfmtOperand = `inputs/${shfmtPath}`;
 export const shfmtGate =
-  "b46811101053df96e846cf0d7c2ac3d204288448054a091e600d09f2292480e4";
+  "74a9f7a839dfcaaee302c4e567e414acced3957a4a27436568e80130afc13ee5";
 export const shfmtCases = [
   {
     source: "#!/bin/sh\nprintf '%s\\n' ok\n",

@@ -1,5 +1,6 @@
 """Ordinary-user native control. Host activations and retirement are modelled."""
 from contextlib import ExitStack
+import fcntl
 import hashlib
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import oci_internal_service as service
 from oci_fixture_supervision import Capture
 import oci_shfmt as shfmt
 from test_oci_fixture_helper import install_filter
+from shfmt_seccomp import inherited_filters, oci_filter
 
 
 def exercise():
@@ -50,11 +52,44 @@ def exercise():
             args = [root / "leader"]
             if formatter:
                 args.extend(("-ln=" + shfmt.CASES[source], "-i=0", "--", a.operand))
+                oci = oci_filter(shfmt.CASES[source])
+                final = shfmt.filter_bytes()
+                def restrict():
+                    inherited_filters(oci)
+                    install_filter(final)
+            # Hold the finite clean POSIX render at stdout until we have seen
+            # multiple kernel threads in the verified shfmt process. A full
+            # pipe makes this observation independent of formatter speed.
+            witness = formatter and source == b"#!/bin/sh\nprintf '%s\\n' ok\n"
+            output = subprocess.PIPE
+            if witness:
+                rd, wr = os.pipe2(os.O_CLOEXEC)
+                reader = stack.enter_context(os.fdopen(rd, "rb", buffering=0))
+                output = stack.enter_context(os.fdopen(wr, "wb", buffering=0))
+                size = fcntl.fcntl(wr, fcntl.F_GETPIPE_SZ)
+                if not 0 < size <= 1 << 20 or output.write(bytes(size)) != size:
+                    return 1
             with subprocess.Popen(args, cwd=root, env={"GOMAXPROCS": "1"} if formatter else {},
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  preexec_fn=(lambda: install_filter(shfmt.filter_bytes())) if formatter else None) as child:
-                capture = Capture([child.stdout.fileno(), child.stderr.fileno()], (512, 256, 512) if formatter else (1, 1, 2))
+                                  stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.PIPE,
+                                  preexec_fn=restrict if formatter else None) as child:
                 deadline = time.monotonic() + 2
+                if witness:
+                    output.close()
+                    try:
+                        proc = Path("/proc") / str(child.pid)
+                        while not ((proc / "exe").samefile(root / "leader") and
+                                   len(os.listdir(proc / "task")) > 1):
+                            if time.monotonic() >= deadline:
+                                raise TimeoutError()
+                            time.sleep(0.001)
+                        if reader.read(size) != bytes(size):
+                            raise ValueError("unexpected pipe prefix")
+                    except BaseException:
+                        child.kill()
+                        raise
+                else:
+                    reader = child.stdout
+                capture = Capture([reader.fileno(), child.stderr.fileno()], (512, 256, 512) if formatter else (1, 1, 2))
                 while capture.open and time.monotonic() < deadline:
                     capture.drain(10)
                 if capture.open:

@@ -42,7 +42,6 @@ RULES += [
 ] + [
     ("fcntl", 72, ((1, 1),)),  # F_GETFD on inherited stdio
     ("arch_prctl", 158, ((0, 0x1002),)), ("sched_getaffinity", 204, ((0, 0),)),
-    ("tgkill", 234, ((2, 23),)),  # runtime async preemption (SIGURG)
 ]
 
 def configure(config, dialect):

@@ -75,7 +75,7 @@ jobs:
           fetch_probe oci_fixture_qualification.py 2cc0ae983e759dd00c5549132a9e52c74b375ac705b07d0b40d7870e13f640b3
           fetch_probe oci_fixture_recovery.py b9b02f264e501bcec2a7ba8405ec1b23071003ef01d71355beb83ad2af98afcb
           fetch_probe oci_internal_service.py 37f1d225e5d39bc06fbd5ba8288d3548953fe057846ea65e24f44e26deab04b5
-          fetch_probe oci_shfmt.py f5327193a613e01efe1c04028f804b8f717f1f2aa7ddb26ddd63efaf08c92222
+          fetch_probe oci_shfmt.py a569c92a16c78161a391b9aa38db848fb2de0e8a150a7476b777c8a8c64adba4
           fetch_probe oci_internal_prepare.py ae9bcfbf51fb0bdcc466965cadcb1946bddae6a51d9820e9dc819e06a05b536d
           # Only the workflow supplies names and pins. Root receives source bytes on stdin.
           cd /
@@ -139,7 +139,7 @@ jobs:
           git -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
           digest=$(git ls-files -z -- src scripts/internal-assignment.ts .npmrc package.json package-lock.json |
             LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)
-          [[ "${digest%% *}" == 07c2660b66acd40276555d85d4276ab3fd68febd56141a641e0843de23763516 ]]
+          [[ "${digest%% *}" == be590b33ad99abc108bca90845e79e4353be6e2a2b85c89421ad52cd084b3e6f ]]
           node_root="$RUNNER_TEMP/internal-node"
           mkdir "$node_root"
           /usr/bin/curl -q --fail --silent --proto '=https' --max-time 60 --max-filesize 67108864 \
