@@ -48,6 +48,11 @@ export interface ProcessOptions {
 export type ProcessCode =
   | "exited"
   | "signalled"
+  | "preparation-failed"
+  | "admission-refused"
+  | "setup-failed"
+  | "exec-failed"
+  | "observation-incomplete"
   | "invalid-request"
   | "unsupported-host"
   | "termination-unavailable"

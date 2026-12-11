@@ -374,7 +374,7 @@ def verified_file(root, name, digest, private_root, received=None):
         os.close(fd)
 
 
-def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, min_filters, load=None):
+def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, min_filters, load=None, assignment=None):
     """Return verified descriptors kept by stack until release/refusal and cleanup."""
     supervised = load is not None
     check((payload_name == "/leader" if supervised else payload_name in ("/sample", "/probe")) and check_live(pidfd, proc, membership) == pid,
@@ -386,6 +386,8 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
     check(os.path.samestat(root.stat(), os.fstat(rootfd)) and os.fstatvfs(rootfd).f_flag & os.ST_RDONLY,
           "helper_root")
     expected = {"dev", "proc", "formats", "gate", "sample", "interpreter"}
+    if assignment is not None:
+        expected = {"dev", "proc", "formats", "gate", "inputs"}
     if supervised:
         expected.update(("scratch", "leader"))
     if payload_name == "/probe":
@@ -406,7 +408,10 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
         fs = os.fstatvfs(scratch)
         check(mounts[b"/scratch"].matches(scratch) and fs.f_blocks * fs.f_frsize == 32768
               and fs.f_files == 16 and not os.listdir(scratch), "scratch_budget")
-        verified_file(rootfd, "leader", hashlib.sha256(formats.loads.image(load)).hexdigest(), root, fds["payload"])
+        if assignment is None:
+            verified_file(rootfd, "leader", hashlib.sha256(formats.loads.image(load)).hexdigest(), root, fds["payload"])
+        else:
+            assignment.verify(rootfd, root, fds)
     check(mounts[b"/"].matches(rootfd), "helper_root_mount_identity")
     check(mounts[b"/formats"].matches(fds["formats"])
           and os.path.samestat(os.stat("formats", dir_fd=rootfd, follow_symlinks=False), os.fstat(fds["formats"])),
@@ -418,9 +423,10 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
     check(read_record(fds["label"], 4096).removesuffix(b"\0") in (b"crun (unconfined)", b"crun (unconfined)\n"),
           "helper_apparmor_label")
     verified_file(rootfd, "gate", helper.HELPER_SHA256, root, fds["exe"])
-    verified_file(rootfd, "sample", hashlib.sha256(formats.SAMPLE).hexdigest(), root,
+    if assignment is None:
+        verified_file(rootfd, "sample", hashlib.sha256(formats.SAMPLE).hexdigest(), root,
                   fds["payload"] if payload_name == "/sample" else None)
-    verified_file(rootfd, "interpreter", formats.MARKER_SHA256, root)
+        verified_file(rootfd, "interpreter", formats.MARKER_SHA256, root)
     if payload_name == "/probe":
         verified_file(rootfd, "probe", formats.PROBE_SHA256, root, fds["payload"])
     st = os.fstat(fds["exe"])

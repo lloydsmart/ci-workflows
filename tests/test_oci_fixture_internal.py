@@ -1,0 +1,89 @@
+"""Ordinary-user tests of the additional hosted hand-off and mounted inventory."""
+from contextlib import ExitStack
+import hashlib
+import os
+import re
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import oci_fixture_helper as helper
+import oci_fixture_supervision as supervision
+import oci_internal_prepare as prepare
+import oci_internal_service as service
+
+
+class InternalAssignment(unittest.TestCase):
+    def test_hosted_coordinator_source_pin(self):
+        root = SCRIPTS.parent
+        workflow = (root / ".github/workflows/oci-workload-lifecycle.yml").read_text()
+        files = [p.relative_to(root).as_posix() for p in (root / "src").rglob("*") if p.is_file()]
+        files.extend((".npmrc", "package.json", "package-lock.json", "scripts/internal-assignment.ts"))
+        listing = "".join(f"{hashlib.sha256((root / p).read_bytes()).hexdigest()}  {p}\n" for p in sorted(files))
+        pins = re.findall(r'\[\[ "\$\{digest%% \*\}" == ([0-9a-f]{64}) \]\]', workflow)
+        self.assertEqual(pins, [hashlib.sha256(listing.encode()).hexdigest()])
+
+    def test_assignment_reads_the_selected_files_and_rejects_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            # Only the pinned executable is accepted in the installed profile.
+            (base / "selected-tool").write_bytes(b"x" * 310)
+            (base / "selected-input").write_bytes(service.SOURCE)
+            with patch.object(service, "BASE", base), self.assertRaises(supervision.SupervisionError):
+                service.Assignment()
+
+    def test_verify_inputs_on_the_held_root(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as handles:
+            base = Path(tmp)
+            tool = helper.native_elf(b"\x90" * 134)
+            digest = hashlib.sha256(tool).hexdigest()
+            (base / "selected-tool").write_bytes(tool)
+            (base / "selected-input").write_bytes(service.SOURCE)
+            root = base / "root"
+            root.mkdir()
+            with patch.object(service, "BASE", base), patch.object(service, "PROBE", digest):
+                a = service.Assignment()
+                a.populate(root)
+                def hold(path):
+                    fd = os.open(path, os.O_RDONLY)
+                    handles.callback(os.close, fd)
+                    return fd
+                directory = hold(root)
+                pins = {"payload": hold(root / "leader"), "exe": hold(root / "gate")}
+                a.verify(directory, root, pins)
+                source = root / "inputs/docs/sample.md"
+                for fault in ("bytes", "mode", "extra", "symlink"):
+                    with self.subTest(fault=fault):
+                        extra = source.with_name("other")
+                        if fault == "bytes":
+                            source.write_bytes(b"unit!")
+                        elif fault == "mode":
+                            source.chmod(0o755)
+                        elif fault == "extra":
+                            extra.touch()
+                        else:
+                            source.unlink()
+                            source.symlink_to(base / "selected-input")
+                        with self.assertRaises((ValueError, OSError)):
+                            a.verify(directory, root, pins)
+                        extra.unlink(missing_ok=True)
+                        source.unlink(missing_ok=True)
+                        source.write_bytes(service.SOURCE)
+                        source.chmod(0o644)
+
+    def test_private_decisions_are_bounded_and_eof_withholds_release(self):
+        for data, expected in ((b"abc\n", b"abc"), (b"ab", None), (b"abcd\n", ValueError)):
+            with self.subTest(data=data), ExitStack() as stack:
+                reader, writer = os.pipe2(os.O_CLOEXEC)
+                stack.callback(os.close, reader)
+                with os.fdopen(writer, "wb") as out:
+                    out.write(data)
+                if expected is ValueError:
+                    with self.assertRaises(ValueError):
+                        prepare.frame(1, 3, reader)
+                else:
+                    self.assertEqual(prepare.frame(1, 3, reader), expected)

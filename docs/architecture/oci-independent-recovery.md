@@ -1,6 +1,6 @@
 # Recovery after execution-service loss
 
-The owner authorised this experiment on disposable GitHub-hosted VMs. PR #20 demonstrated recovery when the execution service survived the death of a primary owner. The next dispatch places the last descriptor holder in a separate unprivileged service and tests the death of the enclosing execution main itself. Hosted qualification of this extension is pending. [PR #20 results](oci-supervision.md#pr-20-hosted-completion) · [Proposed ADR-0011](../adr/0011-execution-isolation.md)
+The owner authorised this experiment on disposable GitHub-hosted VMs. PR #20 demonstrated recovery when the execution service survived the death of a primary owner. PR #21 qualified the final descriptor holder in a separate unprivileged service on the demonstrated hosted profile. [PR #20 results](oci-supervision.md#pr-20-hosted-completion) · [Accepted ADR-0011](../adr/0011-execution-isolation.md)
 
 ## Shutdown contract on the reviewed manager
 
@@ -27,7 +27,7 @@ The effective policy check also covers TERM, final KILL, stop escalation, disabl
 
 The actual execution-to-recovery socket is passed after activation. Waiting systemd-run clients and the manager hold only the bootstrap endpoints. One parent-side duplicate exists for the deliberate channel shutdown and is closed with that attempt. No service path, workload PID, PGID or runtime state file is reopened to obtain a destruction target after loss. [Recovery implementation](../../scripts/oci_fixture_recovery.py) · [Original per-trial owner](../../scripts/oci_fixture_owner.py) · [Kernel cgroup v2 membership, removal and kill](https://docs.kernel.org/admin-guide/cgroup-v2.html)
 
-## Evidence required from the next dispatch
+## Live-fault qualification contract
 
 | Fault | Evidence required in the same attempt |
 | --- | --- |
@@ -41,3 +41,19 @@ The actual execution-to-recovery socket is passed after activation. Waiting syst
 For each live fault the holder binds the witnessed live pidfd to a leaf of this attempt, observes the manager transition with the target still live and the original domain populated, then records the emptiness proof, cleanup time and retirement. Preparation requires the holder's success packet and zero exit, the expected execution disposition, collection of both cgroups, an idle dedicated account and empty original scratch. A green job alone cannot qualify this contract. Simultaneous loss of all holders, compromised trusted host code, manager-wide shutdown and VM destruction invalidate the attempt. Local OCI qualification, arbitrary workloads, runtime attestation, authenticated hosted evidence and production execution remain open. [Fault barriers](../../scripts/oci_fixture_qualification.py) · [Deterministic protocol tests](../../tests/test_oci_fixture_recovery.py)
 
 The baseline keeps its 140-second execution-unit and 160-second client limits. Its holder starts a 135-second monotonic budget and has a 155-second unit backstop. Fault workers retain 12 seconds. Each fault holder budgets 15 seconds including registration and the barrier, with separate bounded terminal observation, fencing, emptiness and retirement. Its unit allows 30 seconds and the client 40. Execution fault units allow 22 seconds, shortened to eight seconds for the real runtime expiry. Thirteen fetches at twelve seconds, the 160-second baseline, refusal, the two overlapping clients conservatively counted separately, and six further 40-second clients total 676 seconds. The 720-second manual job leaves 44 seconds for runner setup, staging and teardown. Bootstrap continues to run only ordinary-user fixtures. [Manual workflow](../../.github/workflows/oci-workload-lifecycle.yml) · [Bootstrap CI](../../.github/workflows/bootstrap.yml)
+
+## PR #21 hosted completion
+
+Run `48673066423`, job `149603909067`, attempt 1 succeeded at `731f40c28b99ababf5e24e5acd759856025ec267`. The runner reported ubuntu24 image `20261129.29.1`, kernel `7.0.0-1018-aws` and system manager `255.4-1ubuntu8.19`. All thirteen source SHA-256 values matched the files at the revision. The PR #19 and #20 controls passed again, including the original native supervision, resource ceilings and sibling recovery. Post-merge Bootstrap CI passed at the same revision. [Hosted job](https://github.com/lloydsmart/ci-workflows/actions/runs/48673066423/job/149603909067) · [Bootstrap CI](https://github.com/lloydsmart/ci-workflows/actions/runs/48673018985)
+
+| Fault | Same-activation manager result | Cleanup (ms) |
+| --- | --- | ---: |
+| Abrupt execution-main loss | signal, SIGKILL | 10 |
+| Loss before payload release | signal, SIGKILL | 10 |
+| Explicit stop | success, SIGTERM | 10 |
+| Actual service runtime expiry | timeout, SIGTERM | 11 |
+| Recovery channel lost | signal, SIGKILL | 10 |
+| Independent recovery deadline | signal, SIGKILL | 11 |
+| Interrupted cleanup | signal, SIGKILL | 10 |
+
+In each trial the holder observed the identified workload alive after the manager transition, read `populated 0` on the original domain and confirmed its retirement. The separate canary completed with four bytes on each stream. Admission without a ready holder was refused while the domain was empty. Preparation teardown passed. This record qualifies the synthetic substrate on that profile. The internal backend has a separate qualification record. [Internal execution](internal-execution.md)

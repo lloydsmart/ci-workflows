@@ -1,6 +1,6 @@
 # Execution isolation for CI Workflows
 
-**Phase 3C.2c, 10 December 2026.** PR #19 demonstrated the full synthetic crun lifecycle on the reviewed hosted image. A dedicated unprivileged system service owns the delegated domain. The host admits a trusted helper at OCI start, verifies effective isolation and separately releases the fixed payload. PR #20 demonstrated execution supervision and in-service recovery. The next dispatch qualifies a holder outside the execution service. ADR-0011 remains proposed. [Hosted milestone](oci-workload-lifecycle.md#pr-19-hosted-completion) · [Supervision qualification](oci-supervision.md) · [Proposed ADR-0011](../adr/0011-execution-isolation.md)
+**Phase 3C.3, 10 December 2026.** PRs #19–21 qualified the dedicated crun service, observation helper, native supervision and independent recovery on the reviewed hosted profile. The owner accepted ADR-0011 and authorised internal integration. [Qualification record](oci-independent-recovery.md#pr-21-hosted-completion) · [Accepted ADR-0011](../adr/0011-execution-isolation.md) · [Internal assignment](internal-execution.md)
 
 | Investigation | Result |
 | --- | --- |

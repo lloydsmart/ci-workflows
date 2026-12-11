@@ -3,6 +3,7 @@ import { debuglog } from "node:util";
 import { isMainThread } from "node:worker_threads";
 import {
   processLimits,
+  type ProcessCode,
   type ProcessOptions,
   type ProcessOutcome,
   type ProcessRequest,
@@ -20,16 +21,7 @@ import {
 let occupied = 0;
 let reservedBytes = 0;
 
-function unavailable(
-  code:
-    | "unsupported-host"
-    | "termination-unavailable"
-    | "cancelled"
-    | "capacity"
-    | "invalid-request"
-    | "spawn-error"
-    | "timeout",
-): ProcessOutcome {
+export function unavailable(code: ProcessCode): ProcessOutcome {
   return {
     code,
     exitCode: null,
@@ -68,15 +60,41 @@ type Launch = (request: PreparedProcess) =>
 // The host selects the backend at composition time. Requests and options
 // cannot select it. All runners share the coordinator's admission counters.
 export function createProcessRunner(launch?: Launch) {
+  return createLifecycleRunner(
+    launch &&
+      (async (prepared, options, deadline, capture) => {
+        const launched = launch(prepared);
+        if (!launched) return unavailable("spawn-error");
+        return observeLinuxProcess(
+          launched.child,
+          prepared,
+          options,
+          deadline,
+          capture,
+          launched.group,
+        );
+      }),
+  );
+}
+
+type Lifecycle = (
+  request: PreparedProcess,
+  options: ProcessOptions,
+  deadline: number,
+  capture: { stdout: Buffer; stderr: Buffer },
+) => Promise<ProcessOutcome>;
+
+// One allocator for the controlled-child fixture and the descriptor-owned backend.
+export function createLifecycleRunner(observe?: Lifecycle) {
   return (request: ProcessRequest, options: ProcessOptions = {}) =>
-    executeProcess(launch, request, options);
+    executeProcess(observe, request, options);
 }
 
 // No production termination backend has been established on this baseline.
 export const runProcess = createProcessRunner();
 
 async function executeProcess(
-  launch: Launch | undefined,
+  observe: Lifecycle | undefined,
   request: ProcessRequest,
   options: ProcessOptions,
 ): Promise<ProcessOutcome> {
@@ -107,7 +125,7 @@ async function executeProcess(
   } catch {
     return unavailable("invalid-request");
   }
-  if (!launch) return unavailable("termination-unavailable");
+  if (!observe) return unavailable("termination-unavailable");
   const stdoutCapacity = Math.min(prepared.stdoutBytes, prepared.combinedBytes);
   const stderrCapacity = Math.min(prepared.stderrBytes, prepared.combinedBytes);
   const bytes = stdoutCapacity + stderrCapacity;
@@ -130,19 +148,7 @@ async function executeProcess(
     if (executionOptions.signal?.aborted) return unavailable("cancelled");
     if (performance.now() >= deadline) return unavailable("timeout");
     releaseSlot = false;
-    const launched = launch(prepared);
-    if (launched === undefined) {
-      releaseSlot = true;
-      return unavailable("spawn-error");
-    }
-    const result = await observeLinuxProcess(
-      launched.child,
-      prepared,
-      executionOptions,
-      deadline,
-      capture,
-      launched.group,
-    );
+    const result = await observe(prepared, executionOptions, deadline, capture);
     // Never admit a replacement for a group whose termination was uncertain.
     releaseSlot = result.cleanup !== "unconfirmed";
     return result;

@@ -30,7 +30,7 @@ type Failure =
   | "cache-unavailable"
   | "invalid-request"
   | "capacity";
-type ProvisioningResult =
+export type ProvisioningResult =
   | { readonly status: "unavailable"; readonly code: Failure }
   | {
       readonly status: "provisioned";
@@ -56,6 +56,14 @@ class PrivateToolFiles {
 
 function unavailable(code: Failure): ProvisioningResult {
   return { status: "unavailable", code };
+}
+
+const selections = new WeakMap<object, ToolDescriptor>();
+export function provisionedFor(
+  result: ProvisioningResult,
+  descriptor: ToolDescriptor,
+) {
+  return selections.get(result) === descriptor;
 }
 
 function handOff(
@@ -92,12 +100,16 @@ function handOff(
     files,
   };
   freezeEvidence(evidence);
-  return {
+  const payload = new PrivateToolFiles(verified);
+  Object.freeze(payload);
+  const result = Object.freeze({
     status: "provisioned",
     cache,
     evidence,
-    payload: new PrivateToolFiles(verified),
-  };
+    payload,
+  } as const);
+  selections.set(result, descriptor);
+  return result;
 }
 
 let occupied = 0;
