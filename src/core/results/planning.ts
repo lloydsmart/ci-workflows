@@ -74,6 +74,10 @@ export function isEstablishedInvocation(
   return typeof value === "object" && value !== null && selections.has(value);
 }
 
+export function isPendingInvocation(value: EstablishedInvocation): boolean {
+  return selections.get(value) === null;
+}
+
 // Record the direct return of the planner invoked by this coordinator. Two
 // genuine planner returns for the same run can cover different policy inputs,
 // comparisons or grants. A callback from a worker cannot select between them.

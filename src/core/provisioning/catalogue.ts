@@ -33,7 +33,9 @@ export interface ToolDescriptor {
   readonly format: "raw" | "tar.gz";
   readonly archiveEntries: readonly ArchiveEntry[];
   readonly files: readonly ToolFile[];
-  readonly licence: "MIT" | "BSD-3-Clause";
+  // The platform-owned synthetic image is covered by the repository licence.
+  // Upstream catalogue admission below retains its reviewed licence set.
+  readonly licence: "MIT" | "BSD-3-Clause" | "AGPL-3.0-only";
   readonly licencePath: string;
   readonly redistribution: "acquire-only";
 }

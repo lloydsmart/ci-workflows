@@ -4,6 +4,7 @@ import type {
   ProcessCode,
   ProcessOptions,
   ProcessOutcome,
+  ProcessOutput,
 } from "../core/process.ts";
 import type { PreparedProcess } from "./process-request.ts";
 
@@ -20,6 +21,22 @@ export interface ProcessGroupControl {
 }
 
 function ignoreLateError(): void {}
+
+// Both lifecycle implementations lend complete captures to the same
+// synchronous consumer contract. A rejected asynchronous parser is contained.
+export function consumeProcessOutput(
+  consume: ProcessOptions["consumeOutput"],
+  output: ProcessOutput,
+): "exited" | "consumer-error" {
+  try {
+    const value: unknown = consume?.(output);
+    if (value === undefined) return "exited";
+    void Promise.resolve(value).catch(ignoreLateError);
+  } catch {
+    return "consumer-error";
+  }
+  return "consumer-error";
+}
 
 function absorbLateErrors(child: ChildProcessWithoutNullStreams) {
   for (const emitter of [child, child.stdin, child.stdout, child.stderr])
@@ -139,20 +156,11 @@ export function observeLinuxProcess(
       if (cleanup === "unconfirmed") child.unref();
 
       if (code === "exited" && exitCode !== null && options.consumeOutput) {
-        try {
-          const value: unknown = options.consumeOutput({
-            exitCode,
-            stdout: stdout.subarray(0, stdoutBytes),
-            stderr: stderr.subarray(0, stderrBytes),
-          });
-          if (value !== undefined) {
-            // A mistakenly async parser must not leak its rejection reason.
-            void Promise.resolve(value).catch(ignoreLateError);
-            code = "consumer-error";
-          }
-        } catch {
-          code = "consumer-error";
-        }
+        code = consumeProcessOutput(options.consumeOutput, {
+          exitCode,
+          stdout: stdout.subarray(0, stdoutBytes),
+          stderr: stderr.subarray(0, stderrBytes),
+        });
       }
       // The trusted parser borrows the views for its synchronous call only.
       // A transferred buffer is already detached.

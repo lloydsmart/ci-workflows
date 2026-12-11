@@ -7,7 +7,7 @@ permissions: {}
 jobs:
   fixture:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - name: Qualify the fixed rootless crun fixture
         working-directory: ${{ runner.temp }}
@@ -67,13 +67,15 @@ jobs:
           fetch_probe oci_fixture_owner.py f14ade9267da39ca58c48c782a97fd5507e7b0145346b6fa7b16274c44b34dca
           fetch_probe oci_fixture_helper.py 962a75c8e77d74e25d17b73580fefb80383cf1c8eb5fe8ac41a55497c59c7559
           fetch_probe oci_fixture_formats.py 6082547e905fcdaa4857aa890308fcf2d7d16e730d03b39222c5144ab6b65085
-          fetch_probe oci_fixture_observer.py 673f067d5e8dd0e30cc34b974ea29f4a59ade6c10b02a90864f7fc1ff4445d80
-          fetch_probe oci-workload-lifecycle.py d6cb4c80bde26d395b90c0a085b73dcde9c68675bf5336a0dc6f5d8a9088c2cf
-          fetch_probe oci_fixture_prepare.py 9e380f96f6752d0cf07677f30608cd472de22e7e471cf0561522cc0f29476148
+          fetch_probe oci_fixture_observer.py 1c82b021a5641646b8f345ad6d0e7096c9e5f05cef80a8575e99c442dadc657c
+          fetch_probe oci-workload-lifecycle.py e8a230bf212ea800ef68ecb5634430866e0b7ceb00f6cd87006b57d885d373b3
+          fetch_probe oci_fixture_prepare.py 966eea36c9fa6d0105d48deb0a4ea2fb0566b133d6b652b15ad95ab75dc87fb3
           fetch_probe oci_fixture_loads.py 98accb993e9de5dfe0b194494432b1acc3152caed0eed45a7e4b411589e89bff
-          fetch_probe oci_fixture_supervision.py 7066903bd68a32f81a22833378ecc438fcf3f570b043f320755ae63be6a094f6
+          fetch_probe oci_fixture_supervision.py 0efdb784abccbafb66b640222e4a8dad5d0bfba66778278be1050fb551dfbb22
           fetch_probe oci_fixture_qualification.py 2cc0ae983e759dd00c5549132a9e52c74b375ac705b07d0b40d7870e13f640b3
-          fetch_probe oci_fixture_recovery.py 58535af6c41e335e7070571c603084c70fd138976130aeec8ea18b950a6905e9
+          fetch_probe oci_fixture_recovery.py b9b02f264e501bcec2a7ba8405ec1b23071003ef01d71355beb83ad2af98afcb
+          fetch_probe oci_internal_service.py da17db08c253cfeaadd4d981cd947e937653e62b3c099e2e32a7656a751453fb
+          fetch_probe oci_internal_prepare.py 4db658da3cbc0881c2e69264dcb50bc2324166664914fe5c57f7372ab2b39a27
           # Only the workflow supplies names and pins. Root receives source bytes on stdin.
           cd /
           stream_sources() {
@@ -102,7 +104,7 @@ jobs:
               for name, digest, data in zip(names, pins[1::2], frames[:-1], strict=True):
                   if not 0 < len(data) <= 32768 or pathlib.Path(name).name != name:
                       raise ValueError()
-                  entry = name == "oci_fixture_prepare.py"
+                  entry = name in ("oci_fixture_prepare.py", "oci_internal_prepare.py")
                   path = (root if entry else code) / name
                   with path.open("x+b") as inp:
                       inp.write(data)
@@ -123,3 +125,26 @@ jobs:
           except (OSError, ValueError):
               sys.exit("trusted_staging=failed")
           ' "${pins[@]}" | /usr/bin/cat
+
+          # Same disposable VM and verified preparation, now driven by the
+          # unprivileged TypeScript coordinator. Only the AWS profile is admitted.
+          cd "$RUNNER_TEMP"
+          [[ "$ImageVersion" == 20261129.29.1 && "$(/usr/bin/uname -r)" == 7.0.0-1018-aws ]]
+          mkdir internal-coordinator
+          cd internal-coordinator
+          git init --quiet
+          git -c core.hooksPath=/dev/null fetch --quiet --depth=1 --no-tags https://github.com/lloydsmart/ci-workflows.git "$GITHUB_WORKFLOW_SHA"
+          [[ "$(git rev-parse FETCH_HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]
+          git -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
+          digest=$(git ls-files -z -- src scripts/internal-assignment.ts .npmrc package.json package-lock.json |
+            LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)
+          [[ "${digest%% *}" == 6362ba586887c30239d3e853bd18f6769591c77e913caf9c5926d27053f090b4 ]]
+          node_root="$RUNNER_TEMP/internal-node"
+          mkdir "$node_root"
+          /usr/bin/curl -q --fail --silent --proto '=https' --max-time 60 --max-filesize 67108864 \
+            --output "$node_root/node.tar.xz" https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz
+          printf '%s  %s\n' e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 "$node_root/node.tar.xz" | sha256sum --check --strict --status
+          tar -xJf "$node_root/node.tar.xz" -C "$node_root" --strip-components=1
+          export PATH="$node_root/bin:/usr/bin:/bin"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/internal-assignment.ts

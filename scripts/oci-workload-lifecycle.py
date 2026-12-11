@@ -144,8 +144,9 @@ def bounded_read(fd, maximum):
 class Container:
     """One private bundle, output file and start decision, all owned by this worker."""
 
-    def __init__(self, base, role, parent_ns=None, *, load=None):
+    def __init__(self, base, role, parent_ns=None, *, load=None, assignment=None):
         require((role == "supervised") == (load is not None))
+        self.assignment = assignment
         self.load = load
         self.writers = None
         self.interrupted_create = False
@@ -159,7 +160,11 @@ class Container:
         self.parent_ns = parent_ns
         uid, gid = (os.getuid(), os.getgid()) if parent_ns is None else (0, 0)
         config = configuration(role, uid, gid)
-        formats.populate(self.root, role == "ancestor", previous["marker_elf"](), load)
+        if assignment is None:
+            formats.populate(self.root, role == "ancestor", previous["marker_elf"](), load)
+        else:
+            require(role == "supervised")
+            assignment.populate(self.root)
         (self.bundle / "config.json").write_text(json.dumps(config), encoding="ascii")
         self.state = self.bundle / "state"
         self.state.mkdir()
@@ -277,7 +282,7 @@ class Container:
         if self.load is not None:
             target = "/leader"
         handles = evidence.observe(stack, self.channel, self.pid, self.proc, self.root, target,
-                                   self.membership, self.pidfd, self.created_filters + 1, self.load)
+                                   self.membership, self.pidfd, self.created_filters + 1, self.load, self.assignment)
         self.check_waiting()
         if self.role == "ancestor":
             registry = formats.ancestor_registry(stack, handles, host)
@@ -489,7 +494,7 @@ def baseline(domain, ready):
     record("fixture_lifecycle", "passed")
 
 
-def service(unit, uid, gid, role="execution", case="baseline", peer_unit=None):
+def service(unit, uid, gid, role="execution", case="baseline", peer_unit=None, *, assignment=None):
     control("service_identity", service_identity, uid, gid)
     require(case in recovery.CASES and role in ("execution", "recovery") and os.getppid() == 1)
     # systemd-run --pipe conveys one private endpoint as stdin. Restore null
@@ -501,9 +506,12 @@ def service(unit, uid, gid, role="execution", case="baseline", peer_unit=None):
         control("service_inputs", service_inputs, uid, channel.fileno())
         domain = control("delegated_service" if role == "execution" else "recovery_service", service_domain, unit, role)
         if role == "recovery":
-            return control(case + "_holder", recovery.recovery, channel, peer_unit, case, record)
+            return control(case + "_holder", recovery.recovery, channel, peer_unit, case, record, withdrawal=assignment is not None)
 
         def workload(attempt, report):
+            if assignment is not None:
+                require(case == "canary")
+                return assignment.run(Container, attempt, unit, report, private)
             if case == "baseline":
                 return baseline(attempt, lambda: recovery.require_holder(private))
             # The baseline established package ownership on this same VM.

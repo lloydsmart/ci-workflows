@@ -234,7 +234,7 @@ def await_event(channel, main, deadline, witness=None):
     return "witness" if witness is not None and witness.fileno() in events else "deadline"
 
 
-def supervise(stack, control, channel, unit, case, pid, record):
+def supervise(stack, control, channel, unit, case, pid, record, *, withdrawal=False):
     deadline = until(135 if case == "baseline" else 15)
     header, (main, kill, witness_fd) = packet(stack, channel, deadline, 3)
     check(header == b"B" and re.fullmatch(r"preflight-[0-9a-f]{32}\.service", unit), "outer_registration")
@@ -267,16 +267,28 @@ def supervise(stack, control, channel, unit, case, pid, record):
                                            b"E": "kernel_exec_stop"}[marker])
             control.sendall(b"L")
             permission = receive(control, deadline)
-            check(permission == (b"C" if case == "canary" else b"F"), "outer_fault_gate")
+            check(permission == (b"C" if case == "canary" else b"F") or
+                  (withdrawal and case == "canary" and permission == b"W"), "outer_fault_gate")
             pid_number(live)
             if case == "canary":
-                witness.sendall(b"C")
+                witness.sendall(permission)
             if case in ("main_loss", "before_release", "interrupted_cleanup"):
                 signal.pidfd_send_signal(main, signal.SIGKILL)
             if case == "deadline":
                 deadline = min(deadline, until(0.6))
-            # The witness was consumed. Monitor only main and service channel.
-            event = await_event(channel, main, deadline)
+            # Only the internal assignment retains cancellation authority after
+            # release. A vanished coordinator also withdraws that authority.
+            if withdrawal and permission == b"C":
+                event = await_event(channel, main, deadline, control)
+                if event == "witness":
+                    check(receive(control, deadline) in (b"K", b""), "cancellation_protocol")
+                    try:
+                        witness.sendall(b"K")
+                    except BrokenPipeError:
+                        pass  # The native waiter already completed.
+                    event = await_event(channel, main, deadline)
+            else:
+                event = await_event(channel, main, deadline)
         normal = case in ("baseline", "canary")
         if normal:
             check(event == "done", "outer_completion_missing")
@@ -323,10 +335,10 @@ def supervise(stack, control, channel, unit, case, pid, record):
     control.sendall(b"R")
 
 
-def recovery(control, unit, case, record):
+def recovery(control, unit, case, record, *, withdrawal=False):
     with ExitStack() as stack:
         binding, (fd,) = packet(stack, control, until(10), 1)
         check(re.fullmatch(rb"[1-9][0-9]{0,9}", binding), "outer_preparation_binding")
         channel = stack.enter_context(socket.socket(fileno=os.dup(fd)))
-        supervise(stack, control, channel, unit, case, int(binding), record)
+        supervise(stack, control, channel, unit, case, int(binding), record, withdrawal=withdrawal)
     return 0

@@ -93,7 +93,8 @@ def runtime(role, case):
     return 140 if case == "baseline" else 22
 
 
-def unit_command(unit, role="execution", case="baseline", peer="-"):
+def unit_command(unit, role="execution", case="baseline", peer="-", entry="oci-workload-lifecycle.py"):
+    require(entry in ("oci-workload-lifecycle.py", "oci_internal_service.py"), "service_entry")
     code = "/run/ci-oci-code"
     if role == "execution":
         scope_access = ("Delegate=cpu memory pids", "DelegateSubgroup=monitor",
@@ -115,7 +116,7 @@ def unit_command(unit, role="execution", case="baseline", peer="-"):
     return ["/usr/bin/systemd-run", "--system", "--quiet", "--wait", "--pipe", "--collect",
             "--unit=" + unit, *["--property=" + p for p in properties],
             "/usr/bin/env", "-i", "LC_ALL=C", "/usr/bin/python3", "-ISB",
-            code + "/oci-workload-lifecycle.py", "--service", unit, str(IDENTITY), str(IDENTITY), role, case, peer]
+            code + "/" + entry, "--service", unit, str(IDENTITY), str(IDENTITY), role, case, peer]
 
 
 POLICY = {"Type": "exec", "ExitType": "main", "KillMode": "process", "Restart": "no",
@@ -174,7 +175,7 @@ def fresh_unit():
 class Attempt:
     """The privileged client holds only a fixed fault script and unit observations."""
 
-    def __init__(self, stack, unit, case):
+    def __init__(self, stack, unit, case, *, entry="oci-workload-lifecycle.py", output=None):
         self.case = case
         self.unit = unit
         self.units = [unit]
@@ -185,8 +186,8 @@ class Attempt:
 
         self.execution, peer = pair()
         def launch(name, endpoint, role):
-            command = unit_command(name, role, case, unit)
-            client = subprocess.Popen(command, cwd="/", env=ENV, stdin=endpoint, stderr=subprocess.DEVNULL)
+            command = unit_command(name, role, case, unit, entry)
+            client = subprocess.Popen(command, cwd="/", env=ENV, stdin=endpoint, stdout=output, stderr=subprocess.DEVNULL)
             self.clients.append(client)
             return running_policy(name, role, case)
 
@@ -209,7 +210,8 @@ class Attempt:
         holder = fresh_unit()
         self.units.append(holder)
         recovery = launch(holder, service_end, "recovery")
-        require(self.state["InvocationID"] != recovery["InvocationID"], "service_lifetimes")
+        self.recovery_id = recovery["InvocationID"]
+        require(self.state["InvocationID"] != self.recovery_id, "service_lifetimes")
         service_end.close()
         binding = self.state["MainPID"].encode("ascii")
         require(self.control.sendmsg([binding], [(socket.SOL_SOCKET, socket.SCM_RIGHTS,
@@ -307,8 +309,12 @@ def scope_absent(scope):
     return False
 
 
-def experiment():
-    prepare_account()
+def experiment(run=None, *, existing=False):
+    if existing:
+        verify_account()
+        identity_idle()
+    else:
+        prepare_account()
     unit = "preflight-" + uuid.uuid4().hex + ".service"
     scope = Path("/sys/fs/cgroup/system.slice") / unit
     require(scope_absent(scope), "unit_collision")
@@ -323,7 +329,7 @@ def experiment():
         require(original.st_uid == original.st_gid == IDENTITY and stat.S_IMODE(original.st_mode) == 0o700,
                 "scratch_identity")
         print("dedicated_account=passed", flush=True)
-        run_service(unit)
+        (run_service if run is None else run)(unit)
         # A zero service exit includes all descriptor-bound trial cleanups.
         # Refuse uncertainty about collection, account or the original directory.
         until = time.monotonic() + 3

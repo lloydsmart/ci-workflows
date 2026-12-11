@@ -109,7 +109,7 @@ class Completion(NamedTuple):
     held_streams: tuple
 
 
-def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2, ready=None, at_exec=None, descendants=None, expected=(b"", b"")):
+def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2, ready=None, at_exec=None, descendants=None, expected=(b"", b""), consume=None, interrupted=None):
     """Called immediately after the single release. Caller retains cgroup cleanup."""
     stop_deadline = time.monotonic() + runtime
     check(event(wait_for(init, deadline), FORK_EVENT), "supervisor_fork_missing")
@@ -160,6 +160,8 @@ def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2,
                     cause = "timeout"
                 elif capture.overflow:
                     cause = "output_limit"
+                elif interrupted is not None and interrupted():
+                    cause = "cancelled"
                 elif cancel and capture.counts[0]:
                     check(executed, "cancel_before_exec")
                     cause = "cancelled"
@@ -184,7 +186,10 @@ def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2,
         check(init_wait == (os.CLD_EXITED, 0) or forced and init_wait == (os.CLD_KILLED, signal.SIGKILL),
               "init_wait_status")
         if cause is None and executed and status >= 0:
-            check(tuple(capture.data) == expected, "output_mismatch")
+            if consume is None:
+                check(tuple(capture.data) == expected, "output_mismatch")
+            else:
+                consume(status, *capture.data)
         for buf in capture.data:
             buf.clear()
         exec_errno = None

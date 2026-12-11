@@ -24,6 +24,24 @@ import { resolveScopes } from "./scope.ts";
 const version = 1 as const;
 export type PlanDigest = (data: unknown) => string;
 
+// Private acquisition identity for the internal host. The inventory remains
+// outside the serialised plan and retains no mutable checkout or byte reader.
+const planInventories = new WeakMap<
+  object,
+  ReturnType<typeof discoveryInventory>
+>();
+export function usesCapturedInventory(
+  plan: ValidationPlan,
+  entries: ReturnType<typeof discoveryInventory>,
+) {
+  const captured = planInventories.get(plan);
+  return (
+    captured !== undefined &&
+    captured.length === entries.length &&
+    captured.every((entry, i) => entry === entries[i])
+  );
+}
+
 const issuedOutcomes = new WeakSet<object>();
 const identifiedBindings = new WeakSet<object>();
 const scannerExpectations = new WeakSet<object>();
@@ -312,6 +330,7 @@ export function buildValidationPlan(
     );
     issuedOutcomes.add(outcome);
     resolvedWork.set(outcome.plan, resolved);
+    planInventories.set(outcome.plan, inventory);
     return outcome;
   } catch {
     return planningFailure(scanner, phase);

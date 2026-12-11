@@ -34,7 +34,7 @@ class Lifecycle(unittest.TestCase):
                  "oci_fixture_owner.py", "oci_fixture_candidate.py", "oci_fixture_helper.py",
                  "oci_fixture_observer.py", "oci-workload-lifecycle.py", "oci_fixture_prepare.py",
                  "oci_fixture_loads.py", "oci_fixture_supervision.py", "oci_fixture_qualification.py",
-                 "oci_fixture_recovery.py"}
+                 "oci_fixture_recovery.py", "oci_internal_service.py", "oci_internal_prepare.py"}
         self.assertEqual(set(name for name, _ in pins), names)
         self.assertEqual(len(pins), len(names))
         for name, digest in pins:
