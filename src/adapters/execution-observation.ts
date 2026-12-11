@@ -44,7 +44,12 @@ function disposition(
   if (
     cause === "exited" &&
     numeric &&
-    [out, err].every((s) => /^(?:-|[0-9a-f]{2})$/.test(s))
+    [out, err].every(
+      (s, i) =>
+        s === "-" ||
+        (s.length <= 2 * (i ? capture.stderr : capture.stdout).length &&
+          /^(?:[0-9a-f]{2})+$/.test(s)),
+    )
   ) {
     const copy = (s: string, b: Buffer) =>
       b.subarray(0, s === "-" ? 0 : b.write(s, 0, "hex"));
@@ -77,6 +82,7 @@ function disposition(
   if (cause === "setup_failed" && native === "-")
     return confirmed("setup-failed");
   if (numeric || signal) {
+    if (cause === "resource_limit") return confirmed("resource-limit");
     if (cause === "output_limit") return confirmed("output-limit");
     if (cause === "cancelled" || cause === "timeout" || cause === "descendants")
       return confirmed(cause);

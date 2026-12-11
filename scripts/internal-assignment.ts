@@ -10,11 +10,17 @@ import {
   runtimeManifest,
 } from "../src/adapters/execution-runtime.ts";
 import { executeInternalAssignment } from "../src/adapters/isolated-execution.ts";
+import { sha256 } from "../src/adapters/execution-tree.ts";
 import { planDigest } from "../src/adapters/plan-digest.ts";
 import { loadConfiguration } from "../src/adapters/policy.ts";
 import { SnapshotBuilder } from "../src/adapters/snapshot.ts";
 import { localToolCache } from "../src/adapters/tool-cache.ts";
-import { createToolProvisioner } from "../src/adapters/tool-provisioning.ts";
+import { shfmtPath, shfmtCases, shfmtTool } from "../src/adapters/shfmt.ts";
+import { shfmtManifest } from "../src/adapters/execution-runtime.ts";
+import {
+  createToolProvisioner,
+  provisionTool,
+} from "../src/adapters/tool-provisioning.ts";
 import { freezeEvidence } from "../src/core/immutable.ts";
 import type { ToolDescriptor } from "../src/core/provisioning/catalogue.ts";
 import { establishInvocation } from "../src/core/results/planning.ts";
@@ -63,12 +69,24 @@ export const provisionProbe = createToolProvisioner(
   async () => ({ ok: true, bytes: probeBytes() }),
 );
 
-export function syntheticInputs(platform: string, attempt: string) {
-  const repository = "fixture/input-probe";
+export function syntheticInputs(
+  platform: string,
+  attempt: string,
+  shell?: { source: string; extras?: readonly [string, string][] },
+) {
+  const repository = shell ? "fixture/shfmt" : "fixture/input-probe";
   const builder = new SnapshotBuilder();
-  builder.addBlob("docs/sample.md", "100644", Buffer.from("unit\n"));
-  const head = objectId("2".repeat(40));
-  const tree = objectId("3".repeat(40));
+  if (shell) {
+    builder.addBlob(shfmtPath, "100644", Buffer.from(shell.source));
+    for (const [name, bytes] of shell.extras ?? [])
+      builder.addBlob(name, "100644", Buffer.from(bytes));
+  } else builder.addBlob("docs/sample.md", "100644", Buffer.from("unit\n"));
+  const head = objectId(
+    shell ? planDigest(["fixture-commit", shell]) : "2".repeat(40),
+  );
+  const tree = objectId(
+    shell ? planDigest(["fixture-tree", shell]) : "3".repeat(40),
+  );
   if (!head || !tree) throw new Error("synthetic-revision");
   const revision = {
     repository,
@@ -105,6 +123,25 @@ export function syntheticInputs(platform: string, attempt: string) {
     },
   };
   return { invocation, snapshot, inputs };
+}
+
+// This fixture policy keeps the independent scanner decisive on a clean
+// formatter run. Its legacy exception belongs solely to shell.format.
+export function formatterInputs(
+  platform: string,
+  attempt: string,
+  source: string,
+) {
+  return syntheticInputs(platform, attempt, {
+    source,
+    extras: [
+      ["legacy.sh", "#!/bin/sh\necho    legacy\n"],
+      [
+        ".github/ci-workflows.yml",
+        "version: 1\ndefaults:\n  shell.format:\n    exclusions: [legacy.sh]\n  shell.lint:\n    requirement: advisory\n  yaml.lint:\n    requirement: advisory\n",
+      ],
+    ],
+  });
 }
 
 async function hosted() {
@@ -189,6 +226,100 @@ async function hosted() {
     console.log(
       "internal_assignment=passed\nindependent_scanner=missing\naggregate=blocked",
     );
+    if (!shfmtTool) throw new Error();
+    const fresh = await provisionTool(shfmtTool, cache, "allow-upstream");
+    if (fresh.status !== "provisioned" || fresh.cache !== "stored")
+      throw new Error();
+    for (const [index, example] of shfmtCases.entries()) {
+      const restored = await provisionTool(shfmtTool, cache, "cache-only");
+      if (
+        restored.status !== "provisioned" ||
+        restored.cache !== "verified-hit"
+      )
+        throw new Error();
+      const sample = formatterInputs(
+        env.GITHUB_SHA,
+        `${env.GITHUB_RUN_ID}/${env.GITHUB_RUN_ATTEMPT}/shfmt-${index}`,
+        example.source,
+      );
+      const checked = await executeInternalAssignment(
+        sample.invocation,
+        sample.inputs,
+        sample.snapshot,
+        shfmtTool,
+        restored,
+        exchange,
+      );
+      const evaluation = evaluateAggregate(
+        checked.invocation,
+        checked.outcome,
+        {
+          taskHosts: [checked.host],
+          taskDeliveries: [checked.delivery],
+          scannerHosts: [],
+          scannerDeliveries: [],
+        },
+        planDigest,
+      );
+      const task = evaluation.tasks.find(
+        (t) => t.capability === "shell.format",
+      );
+      const expected =
+        example.result === "output-limit"
+          ? "error"
+          : example.result === "formatted"
+            ? "passed"
+            : "failed";
+      if (
+        !checked.host ||
+        !checked.original ||
+        checked.process.cleanup !== "confirmed" ||
+        checked.validator !== example.result ||
+        task?.outcome !== expected ||
+        (expected === "passed" && evaluation.blockers.join() !== "scanner") ||
+        evaluation.scanner.outcome !== "missing" ||
+        evaluation.decision !== "blocked"
+      )
+        throw new Error();
+      console.log(
+        `shfmt_case=${index} dialect=${example.dialect} result=${example.result} assigned=1 retired=confirmed task=${expected} scanner=missing aggregate=blocked`,
+      );
+      console.log(
+        `scope=${checked.host.scopeId} source_sha256=${sha256(sample.snapshot.readContent(shfmtPath))} tool_sha256=${shfmtTool.sha256} runtime_sha256=${planDigest(shfmtManifest(example.dialect))}`,
+      );
+    }
+    const cancel = new AbortController();
+    const sample = syntheticInputs(
+      env.GITHUB_SHA,
+      `${env.GITHUB_RUN_ID}/${env.GITHUB_RUN_ATTEMPT}/withdraw`,
+      shfmtCases[0],
+    );
+    const restored = await provisionTool(shfmtTool, cache, "cache-only");
+    const withdrawn = await executeInternalAssignment(
+      sample.invocation,
+      sample.inputs,
+      sample.snapshot,
+      shfmtTool,
+      restored,
+      (prepare, decide, deadline, signal) =>
+        exchange(
+          prepare,
+          (held) => {
+            cancel.abort();
+            return decide(held);
+          },
+          deadline,
+          signal,
+        ),
+      cancel.signal,
+    );
+    if (
+      withdrawn.process.code !== "cancelled" ||
+      withdrawn.process.cleanup !== "confirmed" ||
+      withdrawn.delivery
+    )
+      throw new Error();
+    console.log("shfmt_withdrawal=confirmed");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

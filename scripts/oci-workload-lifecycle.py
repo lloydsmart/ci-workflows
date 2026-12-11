@@ -164,6 +164,7 @@ class Container:
             formats.populate(self.root, role == "ancestor", previous["marker_elf"](), load)
         else:
             require(role == "supervised")
+            assignment.configure(config)
             assignment.populate(self.root)
         (self.bundle / "config.json").write_text(json.dumps(config), encoding="ascii")
         self.state = self.bundle / "state"

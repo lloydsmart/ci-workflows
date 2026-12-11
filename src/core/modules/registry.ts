@@ -212,6 +212,13 @@ export const moduleRegistry = createRegistry(1, [
     "native",
     shell,
     directoryConfig(/(?:^|\/)\.editorconfig$/),
-    shellConcerns,
+    (file) =>
+      file.findings.some(
+        (f) =>
+          f.kind === "dialect" &&
+          !["sh", "bash", "mksh", "bats"].includes(f.value),
+      )
+        ? ["unverified-dialect"]
+        : [],
   ),
 ]);

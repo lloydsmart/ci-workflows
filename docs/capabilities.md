@@ -15,7 +15,7 @@ The Phase 2C registry declares the ten capability identities below. Each names a
 | `python.lint` | Ruff | Check applicable Python sources against the effective lint policy. |
 | `python.format` | Ruff | Check formatting without rewriting sources, under its own scope and exclusions. |
 | `shell.lint` | ShellCheck | Select compatible shell inputs using dialect evidence, including extensionless scripts. |
-| `shell.format` | shfmt | Check formatting in supported dialects with validator-specific legacy exclusions. |
+| `shell.format` | shfmt | Phase 4.1 checks POSIX sh, Bash, mksh and Bats on controlled synthetic inputs with formatting-specific exclusions. [Invocation, limits and evidence](architecture/shell-format.md) |
 
 Secret scanning applies independently of other detected capabilities. The remaining modules may overlap. For example, a workflow may receive YAML lint, Actions lint and Actions security checks, each with its own result.
 

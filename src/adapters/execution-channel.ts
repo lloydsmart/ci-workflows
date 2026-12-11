@@ -16,6 +16,7 @@ export function privateHostExchange(connect: () => Client): HostExchange {
   return (prepare, decide, deadline, signal) =>
     new Promise((resolve, reject) => {
       const client = connect();
+      const limit = prepare.startsWith("shfmt ") ? 2048 : 1024;
       let pending = "";
       let terminal: string | undefined;
       let held = false;
@@ -46,7 +47,7 @@ export function privateHostExchange(connect: () => Client): HostExchange {
       client.stdout.on("data", (bytes: Buffer) => {
         total += bytes.length;
         if (
-          total > 1024 ||
+          total > limit ||
           bytes.some((b) => b !== 10 && (b < 32 || b > 126))
         ) {
           fail();

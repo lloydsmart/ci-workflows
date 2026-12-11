@@ -360,16 +360,16 @@ def check_network(data):
           and all(v.isdigit() for v in counters.split()), "helper_network_interfaces")
 
 
-def verified_file(root, name, digest, private_root, received=None):
+def verified_file(root, name, digest, private_root, received=None, size_limit=65536):
     fd = os.open(name, formats.READ | os.O_NONBLOCK, dir_fd=root)
     try:
         st = os.fstat(fd)
-        check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= 65536
+        check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size <= size_limit
               and os.path.samestat(st, (private_root / name).lstat())
               and (received is None or (os.path.samestat(st, os.fstat(received))
                                         and formats.mount_id(fd) == formats.mount_id(received))),
               "helper_image_identity")
-        check(hashlib.sha256(read_record(fd, 65536)).hexdigest() == digest, "helper_image_digest")
+        check(hashlib.sha256(read_record(fd, size_limit)).hexdigest() == digest, "helper_image_digest")
     finally:
         os.close(fd)
 
@@ -422,7 +422,13 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
     check_network(read_record(fds["network"], 4096))
     check(read_record(fds["label"], 4096).removesuffix(b"\0") in (b"crun (unconfined)", b"crun (unconfined)\n"),
           "helper_apparmor_label")
-    verified_file(rootfd, "gate", helper.HELPER_SHA256, root, fds["exe"])
+    gate_digest = helper.HELPER_SHA256
+    if assignment is not None and assignment.formatter:
+        import oci_shfmt
+        dialect = oci_shfmt.CASES[assignment.source].encode("ascii")
+        check(kernel_record(proc, "cmdline", 128) == b"/gate\0/leader\0-ln=" + dialect + b"\0", "formatter_argv")
+        gate_digest = hashlib.sha256(assignment.helper).hexdigest()
+    verified_file(rootfd, "gate", gate_digest, root, fds["exe"])
     if assignment is None:
         verified_file(rootfd, "sample", hashlib.sha256(formats.SAMPLE).hexdigest(), root,
                   fds["payload"] if payload_name == "/sample" else None)

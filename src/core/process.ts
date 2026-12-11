@@ -62,6 +62,7 @@ export type ProcessCode =
   | "timeout"
   | "input-error"
   | "output-error"
+  | "resource-limit"
   | "output-limit"
   | "descendants"
   | "cleanup-error"

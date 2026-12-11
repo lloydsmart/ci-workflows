@@ -21,10 +21,10 @@ sys.path.insert(0, str(SCRIPTS))
 import oci_fixture_helper as helper
 
 
-def assemble(source, directory):
+def assemble(source, directory, *flags):
     obj, code = directory / "fixture.o", directory / "fixture.text"
     env = {"LC_ALL": "C"}
-    subprocess.run(["/usr/bin/as", "--64", "-o", obj, source], env=env, check=True, timeout=30)
+    subprocess.run(["/usr/bin/as", "--64", *flags, "-o", obj, source], env=env, check=True, timeout=30)
     relocs = subprocess.check_output(["/usr/bin/readelf", "-r", obj], env=env, timeout=30)
     if relocs.strip() != b"There are no relocations in this file.":
         raise AssertionError("fixture contains relocations")
