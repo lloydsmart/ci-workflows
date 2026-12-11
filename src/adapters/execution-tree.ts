@@ -112,7 +112,7 @@ export async function withExecutionTree<T>(
         const part = parts[i];
         if (
           !part ||
-          /[^a-zA-Z0-9._-]/.test(part) ||
+          /[^a-zA-Z0-9._ -]/.test(part) ||
           part.endsWith(".") ||
           part.length > 100
         )

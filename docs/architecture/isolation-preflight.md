@@ -1,6 +1,6 @@
 # Isolation host prerequisite screen
 
-Phase 3C.2a merged through PR #12. The owner ran the reviewed probe in an ordinary WSL login and on the hosted runner. The question for each host is whether an ordinary user can create the required namespaces and obtain an identifiable delegated service with working controller interfaces, alongside an identifiable rootless runtime. A pass supports a decision to investigate workload launch. ADR-0011 remains proposed. [Prerequisite results](execution-isolation-hosts.md#phase-3c2a-prerequisite-results) · [Investigation and remaining qualification steps](execution-isolation-hosts.md#proposed-hosted-feasibility-gate) · [ADR-0011](../adr/0011-execution-isolation.md)
+Phase 3C.2a merged through PR #12. The owner ran the reviewed probe in an ordinary WSL login and on the hosted runner. The question for each host is whether an ordinary user can create the required namespaces and obtain an identifiable delegated service with working controller interfaces, alongside an identifiable rootless runtime. A pass supports a decision to investigate workload launch. The owner subsequently accepted ADR-0011 after PR #21. [Prerequisite results](execution-isolation-hosts.md#phase-3c2a-prerequisite-results) · [Investigation and remaining qualification steps](execution-isolation-hosts.md#proposed-hosted-feasibility-gate) · [ADR-0011](../adr/0011-execution-isolation.md)
 
 ## Run from a normal WSL terminal
 

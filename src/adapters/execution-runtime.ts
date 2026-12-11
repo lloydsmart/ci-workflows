@@ -6,9 +6,15 @@ import {
 } from "./tool-provisioning.ts";
 import { inspectNativeImage } from "./tool-elf.ts";
 import { planDigest } from "./plan-digest.ts";
+import {
+  shfmtGate,
+  shfmtTool,
+  shfmtArguments,
+  type ShfmtDialect,
+} from "./shfmt.ts";
 import { sha256 } from "./execution-tree.ts";
 
-// The synthetic operation is the only installed closure. The platform revision
+// The synthetic probe retains its original closure. The platform revision
 // binds the implementation sources. The host independently checks its live
 // package, image, helper, namespaces, mounts and empty executable registry.
 export const inputProbeDigest =
@@ -55,17 +61,40 @@ export const runtimeManifest = {
 } as const;
 freezeEvidence(runtimeManifest);
 export const runtimeDigest = planDigest(runtimeManifest);
+export function shfmtManifest(dialect: ShfmtDialect) {
+  if (!shfmtTool) throw new Error("runtime-unavailable");
+  const manifest = {
+    ...runtimeManifest,
+    version: 2,
+    arguments: ["/leader", ...shfmtArguments(dialect)],
+    environment: ["GOMAXPROCS=1"],
+    files: [
+      {
+        ...runtimeManifest.files[0],
+        name: "shfmt",
+        size: shfmtTool.size,
+        sha256: shfmtTool.sha256,
+      },
+      { ...runtimeManifest.files[1], sha256: shfmtGate },
+    ] as const,
+  };
+  freezeEvidence(manifest);
+  return manifest;
+}
 export function takeStaticClosure(
   selected: ToolDescriptor,
   supplied: ProvisioningResult,
+  dialect?: ShfmtDialect,
 ) {
   const refuse = (): never => {
     throw new Error("runtime-unavailable");
   };
   if (supplied.status !== "provisioned" || !provisionedFor(supplied, selected))
     return refuse();
+  if (dialect && selected !== shfmtTool) return refuse();
+  const manifest = dialect ? shfmtManifest(dialect) : runtimeManifest;
   const files = supplied.payload.takeFiles();
-  const expected = runtimeManifest.files[0];
+  const expected = manifest.files[0];
   const evidence = supplied.evidence;
   const metadata = evidence.files[0];
   const descriptor = selected.files[0];
@@ -118,5 +147,5 @@ export function takeStaticClosure(
     [[metadata.name, metadata.role, metadata.size, metadata.sha256]],
   ]);
   if (toolDigest !== evidence.toolDigest) return refuse();
-  return { bytes, toolDigest, runtimeDigest };
+  return { bytes, toolDigest, runtimeDigest: planDigest(manifest) };
 }

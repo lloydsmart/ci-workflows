@@ -534,3 +534,79 @@ test("PR fallback carries verified parent identities through missing ancestry an
     /merge parents/,
   );
 });
+
+test("shell format impact follows EditorConfig changes, new rename destinations and deletions", () => {
+  const source = "#!/bin/sh\necho ok\n";
+  const before = snapshot("shell-before", {
+    "src/.editorconfig": "[*]\nindent_style = tab\n",
+    "src/old.sh": source,
+    "src/removed.sh": "#!/bin/sh\nexit 0\n",
+    "src/unchanged.sh": source,
+    "elsewhere.sh": source,
+  });
+  const after = snapshot("shell-after", {
+    "src/.editorconfig": "[*]\nindent_style = space\n",
+    "src/new.sh": source,
+    "src/unchanged.sh": source,
+    "elsewhere.sh": source,
+  });
+  const { policy, context } = identify(after);
+  const impact = planningImpact(
+    policy,
+    {
+      kind: "hosted",
+      selection: selection(before, after),
+      discovery: after.discovery,
+      history: [before.discovery],
+      baselines: [identify(before).context],
+    },
+    context,
+  );
+  const format = impact.targets.filter(
+    (row) => row.target.module === "shell.format",
+  );
+  assert.deepEqual(
+    Object.fromEntries(
+      format.map((row) => [row.target.scope.path, row.status]),
+    ),
+    {
+      "src/new.sh": "affected",
+      "src/unchanged.sh": "affected",
+      "elsewhere.sh": "affected",
+    },
+  );
+  assert.ok(
+    impact.changedPaths?.includes("src/old.sh") &&
+      impact.changedPaths.includes("src/removed.sh"),
+  );
+});
+
+test("a changed nested EditorConfig affects the unchanged shell source below it", () => {
+  const files = {
+    "src/.editorconfig": "[*]\nindent_style = tab\n",
+    "src/s.sh": "#!/bin/sh\ntrue\n",
+    "outside.sh": "#!/bin/sh\ntrue\n",
+  };
+  const before = snapshot("ec-before", files);
+  const after = snapshot("ec-after", {
+    ...files,
+    "src/.editorconfig": "[*]\nindent_size = 2\n",
+  });
+  const { policy, context } = identify(after);
+  const impact = planningImpact(
+    policy,
+    {
+      kind: "hosted",
+      selection: selection(before, after),
+      discovery: after.discovery,
+      history: [before.discovery],
+      baselines: [identify(before).context],
+    },
+    context,
+  );
+  const rows = impact.targets.filter((r) => r.target.module === "shell.format");
+  assert.deepEqual(
+    Object.fromEntries(rows.map((r) => [r.target.scope.path, r.status])),
+    { "src/s.sh": "affected", "outside.sh": "unaffected" },
+  );
+});

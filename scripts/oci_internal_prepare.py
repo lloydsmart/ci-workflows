@@ -4,6 +4,7 @@ Only two fixed file images cross this boundary. Unit names, settings, code,
 destinations and identities are owned here. Workload data never enters a log.
 """
 from contextlib import ExitStack
+import base64
 import hashlib
 import os
 from pathlib import Path
@@ -31,6 +32,42 @@ def frame(seconds, limit, fd=0):
     raise ValueError()
 
 
+def read_assignment():
+    initial = frame(3, 1200)
+    formatter = (initial or b"").startswith(b"shfmt ")
+    if formatter:
+        # This path and both imported modules are installed from pinned bytes
+        # under the root-owned, non-delegated directory by the owner dispatch.
+        import oci_shfmt as shfmt
+        match = re.fullmatch(rb"shfmt (" + HEX + rb") ((?:[0-9a-f]{2}){1,550})", initial or b"")
+        sources = {src.hex().encode(): src for src in shfmt.CASES}
+        if not match or match[2] not in sources:
+            return None
+        lease, source = match[1], sources[match[2]]
+        length = 4 * ((shfmt.SIZE + 2) // 3)
+        data = bytearray()
+        end = time.monotonic() + 3
+        while len(data) < length + 1 and select.select([0], [], [], max(0, end-time.monotonic()))[0]:
+            chunk = os.read(0, min(65536, length + 1 - len(data)))
+            if not chunk or time.monotonic() >= end:
+                break
+            data.extend(chunk)
+        if len(data) != length + 1 or data[-1:] != b"\n":
+            return None
+        tool = base64.b64decode(data[:-1], validate=True)
+        expected = shfmt.DIGEST
+    else:
+        match = re.fullmatch(rb"prepare (" + HEX + rb") ([0-9a-f]{620}) (756e69740a)", initial or b"")
+        if not match:
+            return None
+        lease = match[1]
+        tool, source = (bytes.fromhex(field.decode()) for field in match.groups()[1:])
+        expected = PROBE
+    if hashlib.sha256(tool).hexdigest() != expected:
+        return None
+    return formatter, lease, tool, source
+
+
 def main():
     if (Path(__file__) != ROOT / "oci_internal_prepare.py" or not sys.flags.isolated or not sys.flags.no_site
             or os.getresuid() != (0, 0, 0) or os.uname().release != "7.0.0-1018-aws" or os.getcwd() != "/"):
@@ -44,17 +81,12 @@ def main():
         os.dup2(null.fileno(), 1)
         def emit(*fields):
             protocol.write(b" ".join(fields) + b"\n")
-        initial = frame(3, 720)
-        match = re.fullmatch(rb"prepare (" + HEX + rb") ([0-9a-f]{620}) (756e69740a)", initial or b"")
-        if not match:
+        sys.path.insert(0, str(ROOT / "code"))
+        assignment = read_assignment()
+        if assignment is None:
             emit(b"refused")
             return
-        lease, tool, source = match.groups()
-        tool = bytes.fromhex(tool.decode())
-        source = bytes.fromhex(source.decode())
-        if hashlib.sha256(tool).hexdigest() != PROBE:
-            emit(b"refused")
-            return
+        formatter, lease, tool, source = assignment
         staged = []
         proof = []
         def run(unit):
@@ -80,7 +112,8 @@ def main():
                 initial_log = os.read(read, 8193)
                 observed = [line for line in initial_log.splitlines() if line.startswith(b"observed ")]
                 prep.require(len(initial_log) <= 8192 and len(observed) == 1 and
-                             re.fullmatch(rb"observed(?: [0-9a-f]{64}){3}", observed[0]), "mounted_files")
+                             re.fullmatch(rb"observed(?: [0-9a-f]{64}){3}" +
+                                          (rb" (?:posix|bash|mksh|bats)" if formatter else b""), observed[0]), "mounted_files")
                 emit(b"held", lease, activation, holder, *observed[0].split()[1:])
                 decision = frame(2.5, 210)
                 prefix = b"select " + lease + b" " + activation + b" " + holder + b" "
@@ -106,9 +139,10 @@ def main():
                 record = natives[0].split()
                 prep.require(len(record) == 5 and (record[1] == b"withdrawn") != bool(release)
                              and record[1] in (b"withdrawn", b"exited", b"signalled", b"exec_failed", b"setup_failed",
-                                               b"output_limit", b"cancelled", b"timeout", b"descendants")
+                                               b"resource_limit", b"output_limit", b"cancelled", b"timeout", b"descendants")
                              and re.fullmatch(rb"-|-?[0-9]{1,3}", record[2])
-                             and all(re.fullmatch(rb"-|[0-9a-f]{2}", x) for x in record[3:]), "native_observation")
+                             and all(re.fullmatch(rb"-|(?:[0-9a-f]{2}){1,512}", x) and len(x) <= limit
+                                     for x, limit in zip(record[3:], (1024, 512) if formatter else (2, 2), strict=True)), "native_observation")
                 proof.extend((b"retired", lease, activation, holder, selected if release else b"-",
                               empty[0].split(b"=")[1], *record[1:]))
         try:

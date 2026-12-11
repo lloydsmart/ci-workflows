@@ -1,9 +1,13 @@
 """Ordinary-user tests of the additional hosted hand-off and mounted inventory."""
 from contextlib import ExitStack
+import ctypes
+import fcntl
 import hashlib
 import os
 import re
+import stat
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -18,6 +22,62 @@ import oci_internal_service as service
 
 
 class InternalAssignment(unittest.TestCase):
+    def test_formatter_gate_corresponds_to_reviewed_assembly_and_runtime_pin(self):
+        import oci_shfmt
+        from test_oci_fixture_helper import assemble
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(assemble(SCRIPTS / "oci-trusted-gate.S", Path(tmp), "--defsym", "SHFMT=1"), oci_shfmt.GATE_TEXT)
+        self.assertIn(hashlib.sha256(oci_shfmt.gate()).hexdigest(),
+                      (SCRIPTS.parent / "src/adapters/shfmt.ts").read_text())
+
+    @unittest.skipUnless(os.environ.get("CI_SHFMT_TEST_CACHE"), "requires verified upstream shfmt cache")
+    def test_actual_formatter_executes_through_the_native_gate_suffix(self):
+        import oci_shfmt
+        from test_oci_fixture_helper import assemble
+        from test_oci_fixture_supervision import LOCAL
+        # The ordinary local prefix substitutes for the OCI reservation. Its
+        # O_CLOEXEC fd and all instructions from released onward are real.
+        cache = Path(os.environ["CI_SHFMT_TEST_CACHE"])
+        path = cache / "f1a7bc2e17cac024a81626a954bcb7e0a586aa649eafca81bb9c812b6a8bfcef"
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as asset:
+            st = os.fstat(asset.fileno())
+            self.assertTrue(stat.S_ISREG(st.st_mode) and st.st_size == oci_shfmt.SIZE)
+            raw = asset.read(oci_shfmt.SIZE + 1)
+        self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()), (oci_shfmt.SIZE, oci_shfmt.DIGEST))
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp)
+            source = root / "shim.S"
+            source.write_text(".intel_syntax noprefix\nmov r14, [rsp+16]\n" + LOCAL + "\n.balign 8\n" +
+                              (SCRIPTS / "oci-trusted-gate.S").read_text())
+            text = assemble(source, root, "--defsym", "SHFMT=1")
+            self.assertTrue(text.endswith(oci_shfmt.GATE_TEXT))
+            # Keep the same appended length record and exact final BPF bytes.
+            suffix = oci_shfmt.gate()[len(helper.native_elf(oci_shfmt.GATE_TEXT)):]
+            shim = root / "shim"
+            shim.write_bytes(helper.native_elf(text + suffix))
+            shim.chmod(0o500)
+            target = root / "leader"
+            target.write_bytes(raw)
+            target.chmod(0o500)
+            (root / "inputs").mkdir()
+            operand = root / "inputs" / oci_shfmt.NAME
+            before = b"#!/bin/bash\nif true;then echo ok;fi\n"
+            operand.write_bytes(before)
+            with target.open("rb") as held:
+                spare = fcntl.fcntl(held.fileno(), fcntl.F_DUPFD_CLOEXEC, 13)
+                stack.callback(os.close, spare)
+                def handoff():
+                    os.dup2(held.fileno(), 13, inheritable=True)
+                    if held.fileno() != 13:
+                        os.close(held.fileno())
+                    if ctypes.CDLL(None).prctl(38, 1, 0, 0, 0) != 0:
+                        os._exit(124)
+                native = subprocess.run([shim, "-ln=bash"], env={}, cwd=root, input=b"G", capture_output=True,
+                                        timeout=3, pass_fds=(13,), preexec_fn=handoff)
+            self.assertEqual(native.returncode, 0)
+            self.assertTrue(native.stdout == b"#!/bin/bash\nif true; then echo ok; fi\n" and not native.stderr)
+            self.assertTrue(operand.read_bytes() == before)
+
     def test_hosted_coordinator_source_pin(self):
         root = SCRIPTS.parent
         workflow = (root / ".github/workflows/oci-workload-lifecycle.yml").read_text()

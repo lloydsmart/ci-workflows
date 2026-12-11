@@ -11,7 +11,15 @@
 .equ buf, 160
 .equ space, 704
 _start:
+.ifdef SHFMT
+    /* The OCI configurator supplies one reviewed dialect argument. Its
+     * exact value is checked on the held init before the host releases it. */
+    cmp QWORD PTR [rsp], 3
+    jne fail
+    mov r14, [rsp + 24]
+.else
     cmp QWORD PTR [rsp], 2
+.endif
     jne fail
     mov rdi, [rsp + 8]
     lea rsi, [rip + gate_name]
@@ -228,8 +236,14 @@ reap:
     syscall
 
 leader_filter:
+.ifdef SHFMT
+    movzx eax, WORD PTR [rip + shfmt_policy]
+    mov WORD PTR [rsp], ax
+    lea rax, [rip + shfmt_policy + 8]
+.else
     lea rax, [rip + load_filter]
     mov WORD PTR [rsp], (load_end - load_filter) / 8
+.endif
     jmp install_filter
 original_filter:
     /* Stack an allowlist dedicated to the final fixtures. No communication,
@@ -260,7 +274,21 @@ ancestor:
     lea rdi, [rip + sample_name]
 execute:
     push 0
+.ifdef SHFMT
+    lea rax, [rip + go_procs]
+    push rax
+    mov rdx, rsp
+    push 0
+    lea rax, [rip + source_operand]
+    push rax
+    lea rax, [rip + end_flags]
+    push rax
+    lea rax, [rip + indent]
+    push rax
+    push r14
+.else
     mov rdx, rsp                     /* empty environment */
+.endif
     push r15
     mov rsi, rsp                     /* fixed argv, including argv[0] */
     mov eax, 59                      /* execve, no shell fallback */
@@ -447,3 +475,13 @@ load_flags:
 load_allow:
     stmt 0x06, 0x7fff0000
 load_end:
+
+.ifdef SHFMT
+go_procs: .asciz "GOMAXPROCS=1"
+source_operand: .asciz "inputs/-check file"
+end_flags: .asciz "--"
+indent: .asciz "-i=0"
+.balign 8
+/* oci_shfmt.py appends the reviewed filter length, padding and instructions. */
+shfmt_policy:
+.endif

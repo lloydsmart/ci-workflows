@@ -1,6 +1,6 @@
 # Runtime-specific isolation feasibility
 
-**Phase 3C.2b.1, 10 December 2026.** Keep runc provisional. The installed WSL kernel has no private executable-format registry. The standard Ubuntu runner image installs runc at a path outside the user namespace grant Ubuntu ships for it. Neither host has demonstrated a releasable OCI workload. ADR-0011 remains proposed. [Host results and reviewed job log](execution-isolation-hosts.md#phase-3c2a-prerequisite-results) · [Runtime packages and AppArmor](isolation-runtime-policy.md) · [Kernel registry implementations](isolation-executable-formats.md)
+**Phase 3C.2b.1, 10 December 2026.** Keep runc provisional. The installed WSL kernel has no private executable-format registry. The standard Ubuntu runner image installs runc at a path outside the user namespace grant Ubuntu ships for it. Neither host has demonstrated a releasable OCI workload. The owner subsequently accepted ADR-0011 after PR #21. [Host results and reviewed job log](execution-isolation-hosts.md#phase-3c2a-prerequisite-results) · [Runtime packages and AppArmor](isolation-runtime-policy.md) · [Kernel registry implementations](isolation-executable-formats.md)
 
 PR #13 subsequently merged. Its owner-dispatched job confirmed the unconfined runc attachment on the AWS kernel. The owner selected distro crun for the first fixture lifecycle. [Actual job evidence and current experiment](oci-workload-lifecycle.md)
 

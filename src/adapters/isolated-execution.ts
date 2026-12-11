@@ -28,19 +28,21 @@ import {
   type EstablishedInvocation,
 } from "../core/results/planning.ts";
 import { planDigest } from "./plan-digest.ts";
-import {
-  takeStaticClosure,
-  runtimeDigest,
-  runtimeManifest,
-} from "./execution-runtime.ts";
+import { takeStaticClosure, runtimeManifest } from "./execution-runtime.ts";
 import { withExecutionTree } from "./execution-tree.ts";
 import type { ProvisioningResult } from "./tool-provisioning.ts";
 import { createLifecycleRunner, unavailable } from "./process.ts";
 import type { HostExchange } from "./execution-channel.ts";
 
-const path = "docs/sample.md";
-const capability = "markdown.lint";
-const contractId = "internal-input-probe";
+import {
+  readShfmt,
+  shfmtCases,
+  shfmtDialect,
+  shfmtGate,
+  shfmtPath,
+  shfmtArguments,
+  shfmtTool,
+} from "./shfmt.ts";
 const request = {
   executable: "/leader",
   args: [],
@@ -63,8 +65,7 @@ const conditions = [
   "data-only",
 ] as const;
 const used = new WeakSet<EstablishedInvocation>();
-// The only operation reviewed for this adapter checks access to one synthetic
-// source. Its parser, argv, native environment and filesystem are platform-owned.
+// Only the two controlled fixture repositories can reach the private host.
 export async function executeInternalAssignment(
   independent: EstablishedInvocation,
   inputs: Omit<PlanningInputs, "invocations">,
@@ -93,6 +94,15 @@ export async function executeInternalAssignment(
       planDigest,
     );
   let outcome = plan();
+  const formatter = run.repository === "fixture/shfmt";
+  const path = formatter ? shfmtPath : "docs/sample.md";
+  const capability = formatter ? "shell.format" : "markdown.lint";
+  const contractId = formatter ? "internal-shfmt" : "internal-input-probe";
+  const dialect = formatter
+    ? shfmtDialect(inputs.impact.discovery.files.find((f) => f.path === path))
+    : undefined;
+  let source: Buffer | undefined;
+  let mapped: ReturnType<typeof readShfmt> | undefined;
   let selected: EstablishedInvocation | undefined;
   let host: HostObservation | undefined;
   let delivery: ReportDelivery | undefined;
@@ -109,7 +119,7 @@ export async function executeInternalAssignment(
   const runner = createLifecycleRunner(
     async (_request, options, deadline, capture) => {
       if (
-        run.repository !== "fixture/input-probe" ||
+        (!formatter && run.repository !== "fixture/input-probe") ||
         outcome.status !== "planned" ||
         !usesCapturedInventory(outcome.plan, snapshot.entries) ||
         !sameSnapshot(run.candidate, snapshot.identity)
@@ -127,12 +137,16 @@ export async function executeInternalAssignment(
       if (
         partition?.disposition !== "selected" ||
         partition.unresolved ||
+        (formatter &&
+          (!dialect ||
+            descriptor !== shfmtTool ||
+            snapshot.entries.some((e) => e.path === ".editorconfig"))) ||
         partition.settings.lineLength !== null
       )
         return unavailable("admission-refused");
       let started = false;
       try {
-        const closure = takeStaticClosure(descriptor, provisioned);
+        const closure = takeStaticClosure(descriptor, provisioned, dialect);
         const contract: ReviewedInvocation = {
           id: contractId,
           capability,
@@ -141,7 +155,7 @@ export async function executeInternalAssignment(
           contextInputs: [],
           selection: "exact-sources",
           toolDigest: closure.toolDigest,
-          runtimeDigest,
+          runtimeDigest: closure.runtimeDigest,
           operations: [],
         };
         return await withExecutionTree(
@@ -152,10 +166,18 @@ export async function executeInternalAssignment(
           async (tree) => {
             const bytes = tree.capture()[0];
             if (
-              bytes?.toString("hex") !== "756e69740a" ||
+              !bytes ||
+              (formatter
+                ? !shfmtCases.some(
+                    (c) =>
+                      c.dialect === dialect &&
+                      bytes.equals(Buffer.from(c.source)),
+                  )
+                : bytes.toString("hex") !== "756e69740a") ||
               tree.files[0]?.mode !== 0o644
             )
               return unavailable("preparation-failed");
+            source = bytes;
             const lease = planDigest([
               "internal-reservation-v1",
               randomBytes(24).toString("hex"),
@@ -195,7 +217,7 @@ export async function executeInternalAssignment(
                 key !== lease ||
                 !activation ||
                 !recovery ||
-                extra.length ||
+                (formatter ? extra.length !== 1 : extra.length !== 0) ||
                 !/^[a-f0-9]{32}$/.test(activation) ||
                 !/^[a-f0-9]{32}$/.test(recovery) ||
                 activation === recovery
@@ -204,8 +226,13 @@ export async function executeInternalAssignment(
               Object.assign(session, { activation, recovery });
               if (
                 pending() ||
-                tool !== runtimeManifest.files[0].sha256 ||
-                helper !== runtimeManifest.files[1].sha256 ||
+                tool !==
+                  (formatter
+                    ? shfmtTool?.sha256
+                    : runtimeManifest.files[0].sha256) ||
+                helper !==
+                  (formatter ? shfmtGate : runtimeManifest.files[1].sha256) ||
+                (formatter && extra[0] !== dialect) ||
                 source !== tree.files[0]?.sha256
               )
                 return "withdraw";
@@ -276,7 +303,9 @@ export async function executeInternalAssignment(
             };
             started = true;
             const line = await exchange(
-              `prepare ${lease} ${closure.bytes.toString("hex")} ${bytes.toString("hex")}`,
+              formatter
+                ? `shfmt ${lease} ${bytes.toString("hex")}\n${closure.bytes.toString("base64")}`
+                : `prepare ${lease} ${closure.bytes.toString("hex")} ${bytes.toString("hex")}`,
               decide,
               deadline,
               signal,
@@ -304,20 +333,38 @@ export async function executeInternalAssignment(
       }
     },
   );
-  const process = await runner(request, {
-    signal,
-    consumeOutput: ({ stdout, stderr, exitCode }) => {
-      satisfied =
-        exitCode === 0 &&
-        stdout.length === 1 &&
-        stderr.length === 1 &&
-        stdout[0] === 111 &&
-        stderr[0] === 101;
+  const process = await runner(
+    formatter
+      ? {
+          ...request,
+          args: dialect ? shfmtArguments(dialect) : [],
+          stdoutBytes: 512,
+          stderrBytes: 256,
+          combinedBytes: 512,
+        }
+      : request,
+    {
+      signal,
+      consumeOutput: ({ stdout, stderr, exitCode }) => {
+        if (formatter && source) {
+          mapped = readShfmt(source, { stdout, stderr, exitCode });
+          satisfied = mapped.code === "formatted";
+          return;
+        }
+        satisfied =
+          exitCode === 0 &&
+          stdout.length === 1 &&
+          stderr.length === 1 &&
+          stdout[0] === 111 &&
+          stderr[0] === 101;
+      },
     },
-  });
+  );
   selected ??= expectPlanningOutcome(independent, outcome);
   if (received && original && process.cleanup === "confirmed") {
-    const completed = process.code === "exited";
+    const completed =
+      process.code === "exited" &&
+      (!formatter || (mapped && mapped.code !== "tool-error"));
     host = {
       version: 1,
       ...received,
@@ -342,11 +389,23 @@ export async function executeInternalAssignment(
               contract: satisfied
                 ? ("satisfied" as const)
                 : ("violated" as const),
-              findings: [],
+              findings:
+                formatter && !satisfied
+                  ? [
+                      {
+                        severity: "error" as const,
+                        source: 0,
+                        line: mapped?.code === "syntax" ? mapped.line : null,
+                      },
+                    ]
+                  : [],
               coverage: null,
             }
           : {
-              completion: "execution-error" as const,
+              completion:
+                process.code === "exited"
+                  ? ("tool-error" as const)
+                  : ("execution-error" as const),
               contract: null,
               findings: null,
               coverage: null,
@@ -354,5 +413,16 @@ export async function executeInternalAssignment(
       },
     };
   }
-  return { invocation: selected, outcome, process, original, host, delivery };
+  return {
+    invocation: selected,
+    outcome,
+    process,
+    original,
+    host,
+    delivery,
+    validator:
+      formatter && original && process.cleanup === "confirmed"
+        ? (mapped?.code ?? process.code)
+        : undefined,
+  };
 }
