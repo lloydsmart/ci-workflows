@@ -33,10 +33,13 @@ For text, the source calls [Raw on added lines](https://github.com/gitleaks/go-g
 | Identity | SHA-256 |
 | --- | --- |
 | [GHCR 8.30.1 stdlib tool set](gitleaks-snapshot.md#published-stdlib-image) | `94d2e9e6197db42671391492c14cfe861ed0bacdcc3280163eab0d94afa16162` |
-| [History policy](../../src/adapters/gitleaks-history.ts) | `fd6216385e0145083316fff1caacea6f3666a821543abc1a90a7c8ad8ed763d5` |
-| [Proposed history runtime](../../src/adapters/execution-runtime.ts) | `ee72882ba1de15cf687a1b94875d4f9565569f508ed71f56528ec982fc7eff44` |
+| AWS [history policy](../../src/adapters/gitleaks-history.ts) | `fd6216385e0145083316fff1caacea6f3666a821543abc1a90a7c8ad8ed763d5` |
+| AWS [history runtime](../../src/adapters/execution-runtime.ts) | `ee72882ba1de15cf687a1b94875d4f9565569f508ed71f56528ec982fc7eff44` |
+| Azure candidate history policy | `c351e0e9ddd6b3c502dfb407e3d3225e93dfbc43fd5f76e7e3fa28fa4bef2a25` |
+| Azure candidate history runtime | `be9c2200d9ffb0b9aa9aa64d54de9b759b196ca1f135350be8ee1c35c4a1a6e9` |
 | PR #25 coordinator source manifest | `df387cdb8f53439f89c29ab93d32da6e2b0f9626a5d5cc64185316cf582228ff` |
-| Coordinator source manifest with corrected assertions | `fd7e82e22263c9ce35868bce0ed0d863ee8b8b1d5fa6f6955c8b10a6114ba614` |
+| PR #26 coordinator source manifest with corrected assertions | `fd7e82e22263c9ce35868bce0ed0d863ee8b8b1d5fa6f6955c8b10a6114ba614` |
+| Coordinator source manifest for both profiles | `3334f48080c7e4f58df416c9b3ffd0c9c0af25a020803c854421d048b979aca1` |
 
 Use the exact [single-operand invocation](gitleaks-snapshot.md#snapshot-policy-and-upstream-semantics) with the 222 upstream rules, fixed sibling config, full redaction, no baseline, absent ignore location, inline allowances disabled, five decode passes, zero archive depth and findings exit 23. Only the fixed synthetic table can supply bytes and names to the service. Each hunk appears as read-only regular data, including text from executable files. No additional syscall, executable-memory or signal permission is needed. The standalone refusal remains in force.
 
@@ -60,7 +63,7 @@ The [local graph tests](../../tests/git-history.test.ts) exercise both storage f
 
 Clean and equal-tree histories scanned cleanly. A detector-shaped commit message alone did not trigger a finding. The initial-only, annotated-tag, renamed path, detached tested, outgoing branch and multiple-update cases each yielded one finding. The merge resolution yielded two. The historical policy case retained the finding but lost coverage on the globally excluded TOML. A skipped ordinary file also left coverage incomplete. Invalid ordinary policy did not suppress scanning. The compared push used two distinct equal-tree commits, an independently built baseline context, no fallback and zero ordinary tasks. The ordinary-user controls withheld scanner service evidence and the local gate blocked.
 
-The [hosted driver](../../scripts/history-qualification.ts) requires genuine passing combined and compared aggregates, negative dispositions, cancellation before release, original retirement, refusal of both snapshot modes, stale attempts and substituted outgoing manifests. It runs after the existing lifecycle, recovery, formatter and snapshot controls. Hosted history qualification remains outstanding. Only the owner may dispatch the synthetic experiment on the recorded disposable AWS profile. No consumer coverage is claimed.
+The [hosted driver](../../scripts/history-qualification.ts) requires all 14 scenarios in one owner dispatch on a [reviewed profile](internal-execution.md#host-profiles-for-the-synthetic-experiment), after lifecycle, recovery, internal assignment, formatter and snapshot controls. Both the complete-history aggregate and the genuinely empty committed comparison must pass. Require all negative dispositions, rejection of both snapshot modes, the substituted outgoing manifest and the stale attempt, cancellation before release and independent original retirement. [The three Azure attempts after PR #26](internal-execution.md#azure-attempts-after-pr-26) stopped before the coordinator. Hosted history qualification remains outstanding on both profiles. No consumer coverage is claimed.
 
 ## PR #25 partial hosted evidence
 

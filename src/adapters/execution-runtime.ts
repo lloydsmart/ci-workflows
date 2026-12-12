@@ -1,3 +1,4 @@
+import { release } from "node:os";
 import { freezeEvidence } from "../core/immutable.ts";
 import type { ToolDescriptor } from "../core/provisioning/catalogue.ts";
 import {
@@ -21,6 +22,9 @@ import { sha256 } from "./execution-tree.ts";
 // package, image, helper, namespaces, mounts and empty executable registry.
 export const inputProbeDigest =
   "e0a9071c772f52eeda8c7d25ff63a74ab635143c021d8c86ba942fff796ac9b5";
+// One coordinator per attempt. Local fixture tests on other kernels must
+// neither claim a reviewed profile nor make hosted admission possible.
+const kernel = release();
 export const runtimeManifest = {
   version: 1,
   platform: "linux",
@@ -30,7 +34,10 @@ export const runtimeManifest = {
   profile: {
     image: "ubuntu24",
     version: "20261129.29.1",
-    kernel: "7.0.0-1018-aws",
+    kernel:
+      kernel === "7.0.0-1018-aws" || kernel === "7.0.0-1020-azure"
+        ? kernel
+        : "unreviewed",
     manager: "255.4-1ubuntu8.19",
     crunSha256:
       "bd8ad7e7798edd5a857476c33bbef463b8b60ca2db43d7feb77698a703060c84",

@@ -21,6 +21,17 @@ import oci_internal_service as service
 
 
 class InternalAssignment(unittest.TestCase):
+    def test_preparer_requires_the_same_reviewed_live_kernel(self):
+        aws, azure = "7.0.0-1018-aws", "7.0.0-1020-azure"
+        for release, machine, arguments, expected in (
+                (aws, "x86_64", [aws], True), (azure, "x86_64", [azure], True),
+                (azure, "x86_64", [aws], False), (azure, "x86_64", [], False),
+                (azure, "aarch64", [azure], False), (azure + "-other", "x86_64", [azure + "-other"], False)):
+            host = os.uname_result(("Linux", "fixture", release, "version", machine))
+            with self.subTest(host=host, arguments=arguments), patch.object(os, "uname", return_value=host), \
+                    patch.object(sys, "argv", ["oci_internal_prepare.py", *arguments]):
+                self.assertEqual(prepare.reviewed_host(), expected)
+
     def test_formatter_gate_corresponds_to_reviewed_assembly_and_runtime_pin(self):
         import oci_shfmt
         from test_oci_fixture_helper import assemble

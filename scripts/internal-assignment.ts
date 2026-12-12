@@ -19,7 +19,9 @@ import { discoverSnapshot } from "../src/adapters/discovery.ts";
 import { privateHostExchange } from "../src/adapters/execution-channel.ts";
 import {
   inputProbeDigest,
+  runtimeDigest,
   runtimeManifest,
+  shfmtManifest,
 } from "../src/adapters/execution-runtime.ts";
 import { executeInternalAssignment } from "../src/adapters/isolated-execution.ts";
 import { sha256 } from "../src/adapters/execution-tree.ts";
@@ -28,7 +30,6 @@ import { loadConfiguration } from "../src/adapters/policy.ts";
 import { SnapshotBuilder } from "../src/adapters/snapshot.ts";
 import { localToolCache } from "../src/adapters/tool-cache.ts";
 import { shfmtPath, shfmtCases, shfmtTool } from "../src/adapters/shfmt.ts";
-import { shfmtManifest } from "../src/adapters/execution-runtime.ts";
 import {
   createToolProvisioner,
   provisionTool,
@@ -167,16 +168,31 @@ async function hosted() {
     env.GITHUB_WORKFLOW_SHA !== env.GITHUB_SHA ||
     env.GITHUB_WORKFLOW_REF !==
       "lloydsmart/ci-workflows/.github/workflows/oci-workload-lifecycle.yml@refs/heads/main" ||
-    env.RUNNER_ENVIRONMENT !== "github-hosted" ||
-    env.RUNNER_ARCH !== "X64" ||
-    env.ImageOS !== "ubuntu24" ||
-    env.ImageVersion !== runtimeManifest.profile.version ||
     !env.GITHUB_SHA ||
     !objectId(env.GITHUB_SHA) ||
     !/^\d{1,24}$/.test(env.GITHUB_RUN_ID ?? "") ||
     !/^\d{1,10}$/.test(env.GITHUB_RUN_ATTEMPT ?? "")
   )
     throw new Error();
+  const { profile } = runtimeManifest;
+  if (
+    env.RUNNER_ENVIRONMENT !== "github-hosted" ||
+    env.RUNNER_OS !== "Linux" ||
+    env.RUNNER_ARCH !== "X64" ||
+    process.platform !== "linux" ||
+    process.arch !== "x64" ||
+    env.ImageOS !== profile.image ||
+    env.ImageVersion !== profile.version ||
+    profile.kernel === "unreviewed" ||
+    process.argv[2] !== profile.kernel ||
+    process.argv[3] !== profile.manager
+  ) {
+    console.error("internal_profile=refused");
+    throw new Error();
+  }
+  console.log(
+    `internal_kernel=${profile.kernel} probe_runtime=${runtimeDigest}`,
+  );
   const root = await mkdtemp("/tmp/ci-probe-cache-");
   try {
     const cache = localToolCache(root);
@@ -201,6 +217,7 @@ async function hosted() {
           "/usr/bin/python3",
           "-ISB",
           "/var/lib/ci-oci-fixture/oci_internal_prepare.py",
+          profile.kernel,
         ],
         { cwd: "/", env: {}, stdio: ["pipe", "pipe", "ignore"] },
       ),

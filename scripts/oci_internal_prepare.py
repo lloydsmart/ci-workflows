@@ -85,9 +85,16 @@ def read_assignment():
     return "formatter" if formatter else "probe", lease, tool, source
 
 
+def reviewed_host():
+    system = os.uname()
+    return (system.sysname == "Linux" and system.machine == "x86_64"
+            and system.release in ("7.0.0-1018-aws", "7.0.0-1020-azure")
+            and sys.argv[1:] == [system.release])
+
+
 def main():
     if (Path(__file__) != ROOT / "oci_internal_prepare.py" or not sys.flags.isolated or not sys.flags.no_site
-            or os.getresuid() != (0, 0, 0) or os.uname().release != "7.0.0-1018-aws" or os.getcwd() != "/"):
+            or os.getresuid() != (0, 0, 0) or not reviewed_host() or os.getcwd() != "/"):
         raise ValueError()
     sys.path.insert(0, str(ROOT))
     import oci_fixture_prepare as prep
