@@ -111,8 +111,9 @@ os._exit(int(not expected))
     def test_hosted_coordinator_source_pin(self):
         root = SCRIPTS.parent
         workflow = (root / ".github/workflows/oci-workload-lifecycle.yml").read_text()
-        files = [p.relative_to(root).as_posix() for p in (root / "src").rglob("*") if p.is_file()]
-        files.extend((".npmrc", "package.json", "package-lock.json", "scripts/internal-assignment.ts"))
+        files = [p.relative_to(root).as_posix() for tree in ("src", "scripts", "tests")
+                 for p in (root / tree).rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+        files.extend((".npmrc", "package.json", "package-lock.json"))
         listing = "".join(f"{hashlib.sha256((root / p).read_bytes()).hexdigest()}  {p}\n" for p in sorted(files))
         pins = re.findall(r'\[\[ "\$\{digest%% \*\}" == ([0-9a-f]{64}) \]\]', workflow)
         self.assertEqual(pins, [hashlib.sha256(listing.encode()).hexdigest()])

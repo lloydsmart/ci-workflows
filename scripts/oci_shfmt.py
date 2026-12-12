@@ -48,9 +48,13 @@ def configure(config, dialect):
     if dialect not in CASES.values():
         raise ValueError("shfmt_dialect")
     config["process"]["args"].append("-ln=" + dialect)
+    configure_rules(config, RULES)
+
+
+def configure_rules(config, rules):
     syscalls = config["linux"]["seccomp"]["syscalls"]
     syscalls[:] = [row for row in syscalls if row["names"] != ["mmap"]]
-    for name, _, args in RULES:
+    for name, _, args in rules:
         if name in syscalls[0]["names"]:
             continue
         row = {"names": [name], "action": "SCMP_ACT_ALLOW"}
@@ -59,17 +63,21 @@ def configure(config, dialect):
         syscalls.append(row)
 
 def filter_bytes():
+    return compile_rules(RULES)
+
+
+def compile_rules(rules, observed=()):
     # Deny x32 implicitly by exact syscall number. Compare both halves of
     # restricted arguments, including clone flags. All jumps stay within a row.
     def ins(op, value, yes=0, no=0):
         return struct.pack("<HBBI", op, yes, no, value)
     program = [ins(0x20, 4), ins(0x15, 0xc000003e, 1), ins(0x06, 0x80000000)]
-    for _, nr, args in RULES:
+    for _, nr, args in rules:
         tests = [(16 + 8*i + half, word) for i, value in args for half, word in ((0, value), (4, 0))]
         program.extend((ins(0x20, 0), ins(0x15, nr, no=2*len(tests)+1)))
         for index, (offset, word) in enumerate(tests):
             program.extend((ins(0x20, offset), ins(0x15, word, no=2*(len(tests)-index)-1)))
-        program.append(ins(0x06, 0x7fff0000))
+        program.append(ins(0x06, 0x7ff00000 if nr in observed else 0x7fff0000))
     program.append(ins(0x06, 0x50001))
     return b"".join(program)
 

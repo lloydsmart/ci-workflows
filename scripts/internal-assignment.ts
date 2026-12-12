@@ -1,8 +1,19 @@
+import {
+  imageTool,
+  provisionImage,
+  imageFilterTrialDigest,
+} from "./gitleaks-image.ts";
 // Owner-dispatched synthetic experiment. Catalogue-shaped upstream fields are
 // test data. Both acquisition and restore are local to this attempt.
-import { spawn } from "node:child_process";
+import { qualifySnapshots } from "./gitleaks-qualification.ts";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import {
+  imageScannerPolicyDigest,
+  snapshotScannerPolicy,
+  snapshotScannerPolicyDigest,
+} from "../src/adapters/gitleaks-snapshot.ts";
 import { discoverSnapshot } from "../src/adapters/discovery.ts";
 import { privateHostExchange } from "../src/adapters/execution-channel.ts";
 import {
@@ -320,6 +331,103 @@ async function hosted() {
     )
       throw new Error();
     console.log("shfmt_withdrawal=confirmed");
+
+    // The two published executables have separate, private cache entries.
+    const scanner = await provisionTool(
+      snapshotScannerPolicy.tool,
+      cache,
+      "allow-upstream",
+    );
+    if (scanner.status !== "provisioned" || scanner.cache !== "stored")
+      throw new Error();
+    const warmScanner = await provisionTool(
+      snapshotScannerPolicy.tool,
+      cache,
+      "cache-only",
+    );
+    if (
+      warmScanner.status !== "provisioned" ||
+      warmScanner.cache !== "verified-hit" ||
+      warmScanner.evidence.toolDigest !== scanner.evidence.toolDigest
+    )
+      throw new Error();
+
+    const coldImage = await provisionImage(imageTool, cache, "allow-upstream");
+    if (coldImage.status !== "provisioned" || coldImage.cache !== "stored")
+      throw new Error();
+    const restoredImage = await provisionImage(imageTool, cache, "cache-only");
+    if (
+      restoredImage.status !== "provisioned" ||
+      restoredImage.cache !== "verified-hit" ||
+      restoredImage.evidence.toolDigest !== coldImage.evidence.toolDigest
+    )
+      throw new Error();
+
+    const trial = spawnSync(
+      process.execPath,
+      [
+        "--test",
+        "--test-reporter=tap",
+        "--test-name-pattern=^(pinned regex engine fails|published stdlib scanner)",
+        "tests/gitleaks.test.ts",
+      ],
+      {
+        env: {
+          PATH: "/usr/bin:/bin",
+          CI_GITLEAKS_TEST_CACHE: root,
+          CI_GITLEAKS_IMAGE_CACHE: root,
+          CI_SCANNER_TRIAL: "1",
+          CI_SCANNER_PLATFORM: env.GITHUB_SHA,
+          CI_SCANNER_ATTEMPT: `${env.GITHUB_RUN_ID}/${env.GITHUB_RUN_ATTEMPT}`,
+        },
+        cwd: process.cwd(),
+        timeout: 30_000,
+        maxBuffer: 32_768,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+    if (
+      trial.error ||
+      trial.signal ||
+      trial.status !== 0 ||
+      !/^# skipped 0$/m.test(trial.stdout)
+    )
+      throw new Error();
+    const records = [
+      ...trial.stdout.matchAll(
+        /^# (startup_refusal=confirmed scanner_id=[a-f0-9]{64} scope=[a-f0-9]{64} manifest=[a-f0-9]{64})$/gm,
+      ),
+    ];
+    const imageRecords = [
+      ...trial.stdout.matchAll(
+        /^# (stdlib_snapshot=(staged|working-tree) coverage=reconciled scanner_id=[a-f0-9]{64} scope=[a-f0-9]{64} manifest=[a-f0-9]{64})$/gm,
+      ),
+    ];
+    if (
+      records.length !== 1 ||
+      imageRecords.length !== 2 ||
+      imageRecords[0]?.[2] !== "staged" ||
+      imageRecords[1]?.[2] !== "working-tree" ||
+      !/^# pass 2$/m.test(trial.stdout)
+    )
+      throw new Error();
+    console.log(
+      `scanner_cache=stored,verified-hit tool_set=${scanner.evidence.toolDigest} policy=${snapshotScannerPolicyDigest}`,
+    );
+    console.log(records[0]?.[1]);
+    console.log(
+      `stdlib_cache=stored,verified-hit tool_set=${coldImage.evidence.toolDigest} policy=${imageScannerPolicyDigest} filter_trial=${imageFilterTrialDigest}`,
+    );
+    for (const record of imageRecords) console.log(record[1]);
+    console.log("stdlib_empty_snapshot=enumerated");
+    console.log("standalone_cumulative_profile=rwx-denied");
+    await qualifySnapshots(
+      env.GITHUB_SHA,
+      `${env.GITHUB_RUN_ID}/${env.GITHUB_RUN_ATTEMPT}`,
+      cache,
+      exchange,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

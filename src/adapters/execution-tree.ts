@@ -21,16 +21,18 @@ import {
 } from "../core/snapshot.ts";
 import { freezeEvidence } from "../core/immutable.ts";
 
-const limits = {
+export const executionTreeLimits = Object.freeze({
   files: 64,
   inodes: 129,
   bytes: 1024 * 1024,
   path: 256,
   pathBytes: 8192,
+  componentBytes: 100,
   depth: 12,
   concurrent: 4,
   ms: 3000,
-};
+});
+const limits = executionTreeLimits;
 const directory = C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW;
 let occupied = 0;
 
@@ -72,6 +74,7 @@ export async function withExecutionTree<T>(
   context: readonly string[],
   signal: AbortSignal,
   use: (tree: ExecutionTree) => Promise<T>,
+  allowEmptySnapshot = false,
 ): Promise<T> {
   if (
     process.platform !== "linux" ||
@@ -84,7 +87,11 @@ export async function withExecutionTree<T>(
     if (signal.aborted || performance.now() >= deadline) refuse();
   };
   check();
-  if (!sources.length || sources.length + context.length > limits.files)
+  if (
+    (!sources.length &&
+      !(allowEmptySnapshot && !snapshot.entries.length && !context.length)) ||
+    sources.length + context.length > limits.files
+  )
     refuse();
   if (snapshot.entries.length > 10_000) refuse();
   const inventory = new Map(
@@ -114,7 +121,7 @@ export async function withExecutionTree<T>(
           !part ||
           /[^a-zA-Z0-9._ -]/.test(part) ||
           part.endsWith(".") ||
-          part.length > 100
+          part.length > limits.componentBytes
         )
           refuse();
         const prefix = parts.slice(0, i + 1).join("/");

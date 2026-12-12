@@ -7,16 +7,20 @@ export type HostExchange = (
   decide: (held: string) => string,
   deadline: number,
   signal: AbortSignal,
+  image?: Buffer,
 ) => Promise<string>;
 
 // The trusted experiment driver supplies a fresh, privately connected client.
 // The workload never inherits either pipe. Require one terminal frame and EOF
 // plus the client disposition. Neither command exit nor a frame alone suffices.
 export function privateHostExchange(connect: () => Client): HostExchange {
-  return (prepare, decide, deadline, signal) =>
+  return (prepare, decide, deadline, signal, image) =>
     new Promise((resolve, reject) => {
       const client = connect();
-      const limit = prepare.startsWith("shfmt ") ? 2048 : 1024;
+      const limit =
+        prepare.startsWith("shfmt ") || prepare.startsWith("gitleaks ")
+          ? 2048
+          : 1024;
       let pending = "";
       let terminal: string | undefined;
       let held = false;
@@ -91,6 +95,9 @@ export function privateHostExchange(connect: () => Client): HostExchange {
         else resolve(terminal);
       });
       if (signal.aborted || performance.now() >= deadline) withdraw();
-      else client.stdin.write(`${prepare}\n`);
+      else {
+        client.stdin.write(`${prepare}\n`);
+        if (image) client.stdin.write(image);
+      }
     });
 }

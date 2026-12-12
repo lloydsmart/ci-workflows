@@ -3,6 +3,9 @@
  * stdio and a private AF_UNIX/SOCK_SEQPACKET channel on fd 3. */
 .intel_syntax noprefix
 .text
+.ifdef SCANNER
+.set SHFMT, 1
+.endif
 .global _start
 .equ channel, 3
 .equ payload_fd, 13
@@ -130,7 +133,11 @@ open_next:
     mov edx, [r12 + 4]
     cmp ebx, payload_fd
     jne fixed_path
+ .ifdef SCANNER
+    mov rsi, r15                     /* absolute in scanner cwd=/inputs */
+ .else
     lea rsi, [r15 + 1]               /* fixed probe or sample in cwd=/ */
+ .endif
 fixed_path:
     call open_ro
     cmp eax, ebx
@@ -279,6 +286,17 @@ execute:
     push rax
     mov rdx, rsp
     push 0
+.ifdef SCANNER
+    push r14                         /* literal verified operand */
+    lea rbx, [rip + scanner_args]
+    mov ecx, 14
+scanner_argv:
+    movsxd rax, DWORD PTR [rbx]
+    add rax, rbx
+    push rax
+    add rbx, 4
+    loop scanner_argv
+.else
     lea rax, [rip + source_operand]
     push rax
     lea rax, [rip + end_flags]
@@ -286,6 +304,7 @@ execute:
     lea rax, [rip + indent]
     push rax
     push r14
+.endif
 .else
     mov rdx, rsp                     /* empty environment */
 .endif
@@ -401,7 +420,12 @@ mountinfo: .asciz "/proc/self/mountinfo"
 netdev: .asciz "/proc/self/net/dev"
 label: .asciz "/proc/self/attr/apparmor/current"
 maps: .asciz "/proc/self/maps"
+.ifdef SCANNER
+registry: .asciz "/formats"
+.else
 registry: .asciz "formats"           /* cwd=/ */
+
+.endif
 
 /* Classic BPF over struct seccomp_data, native architecture only. */
 .macro stmt op, k
@@ -483,5 +507,37 @@ end_flags: .asciz "--"
 indent: .asciz "-i=0"
 .balign 8
 /* oci_shfmt.py appends the reviewed filter length, padding and instructions. */
+.ifdef SCANNER
+scanner_arg0: .asciz "dir"
+scanner_arg1: .asciz "--config"
+scanner_arg2: .asciz "../scanner.toml"
+scanner_arg3: .asciz "--gitleaks-ignore-path"
+scanner_arg4: .asciz "../absent"
+scanner_arg5: .asciz "--ignore-gitleaks-allow"
+scanner_arg6: .asciz "--redact=100"
+scanner_arg7: .asciz "--no-banner"
+scanner_arg8: .asciz "--exit-code=23"
+scanner_arg9: .asciz "--max-decode-depth=5"
+scanner_arg10: .asciz "--max-archive-depth=0"
+scanner_arg11: .asciz "--max-target-megabytes=0"
+scanner_arg12: .asciz "--no-color"
+scanner_arg13: .asciz "--"
+scanner_args:
+    .long scanner_arg13 - .
+    .long scanner_arg12 - .
+    .long scanner_arg11 - .
+    .long scanner_arg10 - .
+    .long scanner_arg9 - .
+    .long scanner_arg8 - .
+    .long scanner_arg7 - .
+    .long scanner_arg6 - .
+    .long scanner_arg5 - .
+    .long scanner_arg4 - .
+    .long scanner_arg3 - .
+    .long scanner_arg2 - .
+    .long scanner_arg1 - .
+    .long scanner_arg0 - .
+.balign 8
+.endif
 shfmt_policy:
 .endif

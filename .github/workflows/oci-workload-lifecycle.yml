@@ -67,16 +67,18 @@ jobs:
           fetch_probe oci_fixture_owner.py f14ade9267da39ca58c48c782a97fd5507e7b0145346b6fa7b16274c44b34dca
           fetch_probe oci_fixture_helper.py 962a75c8e77d74e25d17b73580fefb80383cf1c8eb5fe8ac41a55497c59c7559
           fetch_probe oci_fixture_formats.py 6082547e905fcdaa4857aa890308fcf2d7d16e730d03b39222c5144ab6b65085
-          fetch_probe oci_fixture_observer.py 05fff83bb2e6d44bbe6dc8deb62365a14b0b36e7859262dd9f0abe27c7accd9e
+          fetch_probe oci_fixture_observer.py 6e4fb959fb924c142e446d844c4fe8d4675a65d752e8045317eb0de39a92eb67
           fetch_probe oci-workload-lifecycle.py 255b1f13f21fb2f920886a3d1a114795cdbb7abb1faf2b56d4f91ec0ccb9c820
           fetch_probe oci_fixture_prepare.py 966eea36c9fa6d0105d48deb0a4ea2fb0566b133d6b652b15ad95ab75dc87fb3
           fetch_probe oci_fixture_loads.py 98accb993e9de5dfe0b194494432b1acc3152caed0eed45a7e4b411589e89bff
-          fetch_probe oci_fixture_supervision.py 0efdb784abccbafb66b640222e4a8dad5d0bfba66778278be1050fb551dfbb22
+          fetch_probe oci_fixture_supervision.py 70f5e89ebb5b033e2b09f9394fb9db58c35c007efa7e0e91e31f5799fb981c8d
           fetch_probe oci_fixture_qualification.py 2cc0ae983e759dd00c5549132a9e52c74b375ac705b07d0b40d7870e13f640b3
           fetch_probe oci_fixture_recovery.py b9b02f264e501bcec2a7ba8405ec1b23071003ef01d71355beb83ad2af98afcb
-          fetch_probe oci_internal_service.py 37f1d225e5d39bc06fbd5ba8288d3548953fe057846ea65e24f44e26deab04b5
-          fetch_probe oci_shfmt.py a569c92a16c78161a391b9aa38db848fb2de0e8a150a7476b777c8a8c64adba4
-          fetch_probe oci_internal_prepare.py ae9bcfbf51fb0bdcc466965cadcb1946bddae6a51d9820e9dc819e06a05b536d
+          fetch_probe oci_internal_service.py ea6e43e31cb7ce3a2e505158c4629977dab9cdcce0357e9593ac7c10cff4b8a7
+          fetch_probe oci_shfmt.py dc0578fb1d0c11cefe732d39a22f3f431c0fc424014122564707917919d965bf
+          fetch_probe oci_gitleaks.py 9538bd3ef7e77ceaab32bb8a0de01679527b87d29489c3b2fc50d77097603020
+          fetch_probe oci_scanner_witness.py c5a8bb2a265d022f7378c83e13c3d2d5bc7ef2dfc0d2582f38d16c62d65ec1c8
+          fetch_probe oci_internal_prepare.py ec9fa4b98d613ce17ac070cdb6d6ce1c29555658b47fce655033ae712e286304
           # Only the workflow supplies names and pins. Root receives source bytes on stdin.
           cd /
           stream_sources() {
@@ -137,9 +139,9 @@ jobs:
           git -c core.hooksPath=/dev/null fetch --quiet --depth=1 --no-tags https://github.com/lloydsmart/ci-workflows.git "$GITHUB_WORKFLOW_SHA"
           [[ "$(git rev-parse FETCH_HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]
           git -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
-          digest=$(git ls-files -z -- src scripts/internal-assignment.ts .npmrc package.json package-lock.json |
+          digest=$(git ls-files -z -- src scripts tests .npmrc package.json package-lock.json |
             LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)
-          [[ "${digest%% *}" == be590b33ad99abc108bca90845e79e4353be6e2a2b85c89421ad52cd084b3e6f ]]
+          [[ "${digest%% *}" == b89ddf330bcb69f20aa03aec215b135f04d4963ed8310ac0e9ce28bccde76d60 ]]
           node_root="$RUNNER_TEMP/internal-node"
           mkdir "$node_root"
           /usr/bin/curl -q --fail --silent --proto '=https' --max-time 60 --max-filesize 67108864 \

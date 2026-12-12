@@ -27,7 +27,10 @@ export interface ToolDescriptor {
   readonly sourceCommit: string;
   readonly releaseTag: string;
   readonly url: string;
-  readonly redirectPolicy: "github-release-asset" | "none";
+  readonly redirectPolicy:
+    | "github-release-asset"
+    | "ghcr-public-layer"
+    | "none";
   readonly size: number;
   readonly sha256: string;
   readonly format: "raw" | "tar.gz";

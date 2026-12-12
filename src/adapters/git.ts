@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -18,6 +18,35 @@ import { SnapshotBuilder, type SnapshotLimits } from "./snapshot.ts";
 import { captureWorkingTree } from "./working-tree.ts";
 import { compareTrees } from "../core/tree-changes.ts";
 import { decodeUtf8, parseTree } from "./git-tree.ts";
+
+const scannerSnapshots = new WeakMap<RepositorySnapshot, string>();
+export const forbiddenScannerRoots = Object.freeze([
+  ".gitleaks.toml",
+  ".gitleaksignore",
+]);
+
+export function hasScannerRootChecks(
+  snapshot: RepositorySnapshot,
+  repository: string,
+): boolean {
+  return scannerSnapshots.get(snapshot) === repository;
+}
+
+// Inspect fixed names even if Git ignores them. lstat includes dangling links.
+async function checkScannerRoots(root: string, index: readonly TreeEntry[]) {
+  for (const name of forbiddenScannerRoots) {
+    if (index.some((e) => e.path === name || e.path.startsWith(`${name}/`)))
+      throw new Error("scanner-policy-file");
+    try {
+      await lstat(join(root, name));
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT")
+        continue;
+      throw new Error("scanner-root-unavailable");
+    }
+    throw new Error("scanner-policy-file");
+  }
+}
 
 function terminatedText(bytes: Buffer): string {
   if (bytes.at(-1) !== 10) throw new Error("Truncated Git output");
@@ -295,10 +324,40 @@ export class GitRepository {
 
     if (kind !== "staged" && kind !== "working-tree")
       throw new Error("Unsupported repository snapshot mode");
+    return this.localSnapshot(kind, builder, false);
+  }
+
+  async scannerSnapshot(
+    repository: string,
+    kind: "staged" | "working-tree",
+  ): Promise<RepositorySnapshot> {
+    if (kind !== "staged" && kind !== "working-tree")
+      throw new Error("scanner-mode-unavailable");
+    const snapshot = await this.localSnapshot(
+      kind,
+      new SnapshotBuilder(),
+      true,
+    );
+    scannerSnapshots.set(snapshot, repository);
+    return snapshot;
+  }
+
+  private async localSnapshot(
+    kind: "staged" | "working-tree",
+    builder: SnapshotBuilder,
+    scanner: boolean,
+  ) {
     const root = dirname(this.sourceDir);
     const index = await readIndex(root, this.width, builder);
+    if (scanner) await checkScannerRoots(root, index);
     if (kind === "staged") {
       await captureObjects(index, builder, this.read.bind(this));
+      if (scanner) {
+        const finalIndex = await readIndex(root, this.width, builder);
+        await checkScannerRoots(root, finalIndex);
+        if (!isDeepStrictEqual(index, finalIndex))
+          throw new Error("scanner-index-changed");
+      }
       return builder.finish({ kind });
     }
 
@@ -324,6 +383,7 @@ export class GitRepository {
     ) {
       throw new Error("Working-tree selection changed during acquisition");
     }
+    if (scanner) await checkScannerRoots(root, finalIndex);
     const snapshot = builder.finish({ kind });
     // An ignored untracked .gitignore may legitimately affect selection
     // without appearing in the inventory. Every selected rule must agree.
