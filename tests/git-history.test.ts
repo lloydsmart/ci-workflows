@@ -13,8 +13,10 @@ import {
 import { join } from "node:path";
 import {
   buildHistory,
+  checkHistorySubstitutions,
   historyTrial,
 } from "../scripts/history-qualification.ts";
+import { GitRepository } from "../src/adapters/git.ts";
 import {
   captureHistory,
   historyLimits,
@@ -29,11 +31,22 @@ import {
 import { imageScannerPolicyDigest } from "../src/adapters/gitleaks-snapshot.ts";
 import { historicalFinding } from "../src/adapters/gitleaks-execution.ts";
 import { planDigest } from "../src/adapters/plan-digest.ts";
+import { shfmtPath } from "../src/adapters/shfmt.ts";
+import { buildValidationPlan } from "../src/core/planning/index.ts";
 import { objectId } from "../src/core/revision.ts";
-import { establishInvocation } from "../src/core/results/planning.ts";
+import {
+  establishInvocation,
+  expectPlanningOutcome,
+} from "../src/core/results/planning.ts";
 import { evaluateAggregate } from "../src/core/results/index.ts";
-import { scannerWorkExpectation } from "../src/core/results/evidence.ts";
+import {
+  reconcileEvidence,
+  scannerWorkExpectation,
+  taskExpectation,
+} from "../src/core/results/evidence.ts";
+import { reviewedFile } from "./planning-fixture.ts";
 import { fixtureGit, makeRepository } from "./repository-fixture.ts";
+import { successfulWork } from "./results-fixture.ts";
 
 const signal = new AbortController().signal;
 const platform = "1".repeat(40);
@@ -262,6 +275,101 @@ test("history identities and graph coverage cannot cross manifests, modes, or at
     );
     assert.ok(result.evidenceErrors.scanner.includes("malformed-report"));
     assert.equal(result.decision, "blocked");
+  }
+});
+
+test("multiple-update qualification rejects a substituted manifest and a stale attempt independently", async (t) => {
+  const root = await temporary(t);
+  const trial = await historyTrial(root, "multiple", platform, "original");
+  const { work } = historyInput(trial.invocation, trial.view);
+  const original = successfulWork(work);
+  const { report } = original.delivery;
+  assert.equal(report.completion, "completed");
+  const delivery = {
+    ...original.delivery,
+    report: {
+      ...report,
+      contract: "violated",
+      findings: [{ severity: "error", source: null, line: null }],
+    },
+  } as const;
+  const matched = reconcileEvidence([work], [delivery], [original.host]);
+  assert.deepEqual(matched.errors, []);
+  assert.equal(matched.outcomes[0]?.coverageComplete, true);
+  assert.equal(matched.outcomes[0]?.findings?.length, 1);
+  assert.equal(matched.outcomes[0]?.outcome, "failed");
+
+  const checks = await checkHistorySubstitutions(
+    root,
+    trial,
+    "original",
+    delivery,
+    original.host,
+    signal,
+  );
+  assert.deepEqual(
+    checks.map(({ kind }) => kind),
+    ["manifest", "attempt"],
+  );
+  const repo = await GitRepository.open(root);
+  t.after(() => repo.close());
+  const { inputs } = await trial.ordinaryInputs(repo);
+  for (const { kind, invocation, work: expected } of checks) {
+    const { run } = invocation.binding;
+    const outcome = buildValidationPlan(
+      run,
+      platform,
+      {
+        ...inputs,
+        provenance: { ...inputs.provenance, run },
+        invocations: reviewedFile(run, "shell.format", shfmtPath),
+      },
+      planDigest,
+    );
+    assert.equal(outcome.status, "planned");
+    const selected = expectPlanningOutcome(invocation, outcome);
+    const ordinary = outcome.plan.tasks
+      .filter((task) => task.invocation.readiness === "ready")
+      .map((task) =>
+        successfulWork(taskExpectation(outcome.plan, task, planDigest)),
+      );
+    const gate = (scanner: typeof original) =>
+      evaluateAggregate(
+        selected,
+        outcome,
+        {
+          taskHosts: ordinary.map(({ host }) => host),
+          taskDeliveries: ordinary.map(({ delivery }) => delivery),
+          scannerHosts: [scanner.host],
+          scannerDeliveries: [scanner.delivery],
+        },
+        planDigest,
+      );
+    assert.equal(gate(successfulWork(expected)).decision, "passed");
+    // Even a clean report for the original work must fail reconciliation.
+    for (const rejected of [gate(original), gate({ ...original, delivery })]) {
+      assert.equal(rejected.decision, "blocked");
+      assert.deepEqual(rejected.blockers, ["scanner-evidence", "scanner"]);
+      assert.deepEqual(
+        rejected.evidenceErrors.scanner,
+        kind === "manifest"
+          ? ["malformed-host", "malformed-report"]
+          : ["unexpected-host", "unexpected-report"],
+      );
+      assert.equal(
+        rejected.scanner.outcome,
+        kind === "manifest" ? "error" : "missing",
+      );
+      assert.equal(
+        rejected.scanner.reason,
+        kind === "manifest" ? "malformed-report" : "missing-host",
+      );
+      assert.equal(rejected.scanner.evidence?.blocking, true);
+      assert.equal(rejected.scanner.evidence?.coverageComplete, null);
+      assert.equal(rejected.scanner.evidence?.reportedCoverage, null);
+      assert.equal(rejected.scanner.evidence?.hostCoverage, null);
+      assert.equal(rejected.scanner.evidence?.findings, null);
+    }
   }
 });
 
