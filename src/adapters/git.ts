@@ -33,7 +33,10 @@ export function hasScannerRootChecks(
 }
 
 // Inspect fixed names even if Git ignores them. lstat includes dangling links.
-async function checkScannerRoots(root: string, index: readonly TreeEntry[]) {
+export async function checkScannerRoots(
+  root: string,
+  index: readonly TreeEntry[],
+) {
   for (const name of forbiddenScannerRoots) {
     if (index.some((e) => e.path === name || e.path.startsWith(`${name}/`)))
       throw new Error("scanner-policy-file");
@@ -66,7 +69,7 @@ function requireId(value: unknown, width: number): ObjectId {
   return id;
 }
 
-function commitHeaders(bytes: Buffer, width: number) {
+export function commitHeaders(bytes: Buffer, width: number) {
   const end = bytes.indexOf("\n\n");
   if (end < 0) throw new Error("Truncated Git commit headers");
   const headers = bytes.toString("latin1", 0, end).split("\n");

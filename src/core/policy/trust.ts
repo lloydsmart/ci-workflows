@@ -12,6 +12,7 @@ export interface PolicyRun {
     | "merge_group"
     | "workflow_dispatch"
     | "schedule"
+    | "pre-push"
     | "staged"
     | "working-tree";
   readonly candidate: SnapshotIdentity;
@@ -62,12 +63,13 @@ function identifiedRevision(value: unknown): value is RepositoryRevision {
   return commit !== undefined && objectId(value.tree)?.length === commit.length;
 }
 
-const hostedEvents = new Set([
+const committedEvents = new Set([
   "pull_request",
   "push",
   "merge_group",
   "workflow_dispatch",
   "schedule",
+  "pre-push",
 ]);
 
 function validRun(value: unknown): value is PolicyRun {
@@ -88,7 +90,7 @@ function validRun(value: unknown): value is PolicyRun {
     );
   return (
     typeof event === "string" &&
-    hostedEvents.has(event) &&
+    committedEvents.has(event) &&
     candidate.kind === "committed" &&
     identifiedRevision(candidate.revision) &&
     candidate.revision.repository === value.repository
@@ -152,7 +154,9 @@ export function checkProvenance(
 ): PolicyProvenance {
   if (!record(evidence)) throw new Error("Missing trusted policy provenance");
   const source =
-    run.candidate.kind === "committed" ? "host-authority" : "operator-pin";
+    run.candidate.kind === "committed" && run.event !== "pre-push"
+      ? "host-authority"
+      : "operator-pin";
   const { authority, revision } = evidence;
   if (
     evidence.source !== source ||

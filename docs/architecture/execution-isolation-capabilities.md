@@ -15,7 +15,7 @@ Gitleaks 8.30.1 invokes Git by name for log patches and can request blob content
 
 Prove the input manifest *and* completed consumption. The trusted integration must compare the expected traversal and eligible patches or files with observed processing, handle skips and parser errors, and reconcile its coverage with the independent host observation. If the pinned tool cannot expose sufficient completion evidence, leave the corresponding flag unestablished. Exercise findings confined to an initial commit, another ref, an unreferenced tested tip, a merge resolution and an outgoing tip. Reject shallow, missing, policy-suppressed or interrupted input. Findings and errors leave the private parser as bounded normalised data, with no raw values, snippets, native filenames or log text. [Coverage reconciliation](../../src/core/results/evidence.ts) · [Process output boundary](process-execution.md)
 
-Phase 4.2a records the pinned snapshot invocation, local read evidence and the standalone executable-memory refusal and the published stdlib build’s bounded directory enumeration, kernel witness and proposed crun runtime. [Snapshot qualification](gitleaks-snapshot.md)
+PR #24 qualified snapshot scanning with the published stdlib build, including directory enumeration, kernel observations and independent retirement. Phase 4.2b proposes to keep Git on the trusted acquisition host and deliver verified patch fragments to isolated scanner processes. [Snapshot qualification](gitleaks-snapshot.md#pr-24-hosted-completion) · [Phase 4.2b patch review](gitleaks-history.md)
 
 ## Static validation
 

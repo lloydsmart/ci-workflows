@@ -6,7 +6,7 @@ The Phase 2C registry declares the ten capability identities below. Each names a
 
 | Module | Candidate tool | What the first consumer needs from the check |
 | --- | --- | --- |
-| `secrets.scan` | Gitleaks | Phase 4.2a snapshot preparation and local native review. The verified stdlib executable covers regular files and empty-directory enumeration locally. The scanner service and combined aggregate await hosted qualification. Full-history and outgoing coverage await Phase 4.2b. [Scanner contract and evidence](architecture/gitleaks-snapshot.md) |
+| `secrets.scan` | Gitleaks | [PR #24](architecture/gitleaks-snapshot.md#pr-24-hosted-completion) qualified the stdlib scanner, original retirement and combined aggregate on staged and working-tree fixtures, including an empty snapshot. [Full history and outgoing updates](architecture/gitleaks-history.md) await separate hosted qualification. |
 | `markdown.lint` | markdownlint-cli2 | Check Markdown using a reviewed invocation that controls config discovery, custom rules and plugins. |
 | `yaml.lint` | yamllint | Check YAML syntax and lint policy even when a file also has a more specific validation contract. |
 | `actions.lint` | actionlint | Check workflow structure and expressions as repository data. |

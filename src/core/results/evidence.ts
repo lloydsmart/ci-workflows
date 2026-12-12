@@ -57,11 +57,21 @@ export function scannerWorkExpectation(
   mode: ScannerMode,
   policyDigest: string,
   digest: Digest,
+  historyManifest: string | null = null,
 ): WorkExpectation {
   return {
     kind: "scanner",
     id: scannerId,
-    scopeId: digest(["scanner-scope-v1", scannerId, mode, policyDigest]),
+    scopeId:
+      historyManifest === null
+        ? digest(["scanner-scope-v1", scannerId, mode, policyDigest])
+        : digest([
+            "scanner-history-scope-v1",
+            scannerId,
+            mode,
+            policyDigest,
+            historyManifest,
+          ]),
     requirement: "required",
     threshold: "warning",
     sourceCount: 0,

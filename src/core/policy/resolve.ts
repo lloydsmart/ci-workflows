@@ -415,7 +415,9 @@ export function assessGrant(policy: EffectivePolicy, request: Grant) {
   const key = grantKey(validateGrant(request));
   const standing = policy.grants.find((grant) => grantKey(grant.value) === key);
   const local =
-    policy.run.event === "staged" || policy.run.event === "working-tree";
+    policy.run.event === "pre-push" ||
+    policy.run.event === "staged" ||
+    policy.run.event === "working-tree";
   const operator =
     request.operation === "project-code" && local
       ? policy.localProjectCode.some((grant) => grantKey(grant) === key)

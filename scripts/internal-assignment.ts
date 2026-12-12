@@ -6,6 +6,7 @@ import {
 // Owner-dispatched synthetic experiment. Catalogue-shaped upstream fields are
 // test data. Both acquisition and restore are local to this attempt.
 import { qualifySnapshots } from "./gitleaks-qualification.ts";
+import { qualifyHistory } from "./history-qualification.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
@@ -422,11 +423,18 @@ async function hosted() {
     for (const record of imageRecords) console.log(record[1]);
     console.log("stdlib_empty_snapshot=enumerated");
     console.log("standalone_cumulative_profile=rwx-denied");
-    await qualifySnapshots(
+    const snapshots = await qualifySnapshots(
       env.GITHUB_SHA,
       `${env.GITHUB_RUN_ID}/${env.GITHUB_RUN_ATTEMPT}`,
       cache,
       exchange,
+    );
+    await qualifyHistory(
+      env.GITHUB_SHA,
+      `${env.GITHUB_RUN_ID}/${env.GITHUB_RUN_ATTEMPT}`,
+      cache,
+      exchange,
+      snapshots,
     );
   } finally {
     await rm(root, { recursive: true, force: true });

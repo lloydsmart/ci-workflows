@@ -114,6 +114,22 @@ export const scannerRuntime = {
   ],
 } as const;
 freezeEvidence(scannerRuntime);
+export const historyRuntime = {
+  ...scannerRuntime,
+  version: 4,
+  operand:
+    "single verified added hunk at original path, or empty directory for an empty parent contribution",
+  subprocesses: "none",
+  historyService:
+    "513057159c11ddf73d8390a7b9f529382b94036689e2ee2db2bbf96449a92f68",
+  readWitness:
+    "one positive original-inode read for a hunk, then EOF. Enumerate an empty projection through EOF",
+  sourceMode: "record Git mode separately, project regular data as 0644",
+} as const;
+freezeEvidence(historyRuntime);
+export function takeHistoryClosure(supplied: ProvisioningResult) {
+  return verifyClosure(imageTool, supplied, historyRuntime);
+}
 export function takeStaticClosure(
   selected: ToolDescriptor,
   supplied: ProvisioningResult,
@@ -136,6 +152,7 @@ function verifyClosure(
   supplied: ProvisioningResult,
   manifest:
     | typeof scannerRuntime
+    | typeof historyRuntime
     | typeof runtimeManifest
     | ReturnType<typeof shfmtManifest>,
 ) {

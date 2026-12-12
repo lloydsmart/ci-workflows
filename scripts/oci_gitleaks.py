@@ -20,6 +20,18 @@ CASES = {
     "invalid-policy": (".github/ci-workflows.yml", b"version: [\n"),
 }
 CASES["output-limit"] = CASES["formatted"]
+# History keys select a stronger, single-hunk read witness. No path or
+# content from the coordinator is accepted in place of these fixed values.
+HISTORY = {
+    **CASES,
+    "old-policy": (".gitleaks.toml", b"[allowlist]\npaths = ['.*']\n"),
+    "old-ignore": (".gitleaksignore", b".past:github-pat:1\n"),
+    "old-baseline": ("baseline.json", b"[]\n"),
+    "past": (".past", b"ghp" + b"_" + bytes(65 + i * 7 % 26 for i in range(36)) + b" # gitleaks:allow\n"),
+    "ordinary": (".past", b"ordinary text\n"),
+    "attributes": (".gitattributes", b".past -diff\n"),
+}
+CASES.update({"h-" + key: value for key, value in HISTORY.items()})
 RULES = [*shfmt.RULES, ("openat", 257, ((2, 0x90000),)), ("getdents64", 217, ((2, 8192),))]
 
 

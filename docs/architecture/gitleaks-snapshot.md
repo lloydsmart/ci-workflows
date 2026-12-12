@@ -1,6 +1,6 @@
 # Phase 4.2a Gitleaks snapshot review
 
-The official GHCR stdlib executable completes staged and working-tree fixture scans, including an empty inventory, under the scanner-specific cumulative filters. The owner-dispatched experiment connects those observations to the crun service and independent recovery holder. Its first hosted scanner retirement and combined passing aggregate await owner qualification. [Qualified formatter](shell-format.md#pr-23-hosted-completion) · [Isolation decision](../adr/0011-execution-isolation.md)
+The official GHCR stdlib executable completes staged and working-tree fixture scans, including an empty inventory, under the scanner-specific cumulative filters. The owner-dispatched experiment connects those observations to the crun service and independent recovery holder. The owner accepted the [PR #24 hosted result](#pr-24-hosted-completion). [Qualified formatter](shell-format.md#pr-23-hosted-completion) · [Isolation decision](../adr/0011-execution-isolation.md)
 
 ## Tool and runtime admission
 
@@ -52,11 +52,11 @@ Under the original shfmt profile the stdlib scanner returned 0 and logged a perm
 | Scanner payload filter | `8af6d91e3265486f8256deb34038c854d621e2bb53b4f0fff785679c56c7cb5b` |
 | Scanner observation helper ELF | `c0e0bcd329eb59761309577d4d54a7097a7451b66a7687b10c5f83363e5ac266` |
 | Local cumulative-filter trial | `d10618b2b9707c6e338bce96cb6afa91dbb2521d2e127156428b1774517b23d0` |
-| Proposed crun scanner runtime | `85c29590270900b74964ce6c213d4cb11b41e5043824752bc385b0e33eeb5b8f` |
+| Qualified crun scanner runtime | `85c29590270900b74964ce6c213d4cb11b41e5043824752bc385b0e33eeb5b8f` |
 
 The scanner OCI configuration replaces the generic openat and getdents64 allowances with exact argument comparisons. Payload openat flags are 0, 0x80000 or 0x90000. Gate preparation additionally uses 0xa0000 and 0xb0000 for no-follow opens. The OCI enumerations accept count 8192, or fd 4 and count 512 for the gate’s own descriptor check. After fork, the scanner helper stacks the final Go policy. The only added payload permissions are openat flags 0x90000 and getdents64 with count exactly 8192. The latter and ordinary read use SECCOMP_RET_TRACE. The supervisor resumes the permitted calls under ptrace and observes matching syscall exits. The final filter omits the helper-only alternatives. Writable opens, executable anonymous mappings, mprotect and non-zero signalling remain denied. The shared filter compiler produces the original shfmt helper bytes. [Profile](../../scripts/oci_gitleaks.py) · [Assembly](../../scripts/oci-trusted-gate.S) · [Cumulative denial tests](../../tests/test_oci_fixture_scanner.py)
 
-The coordinator sends a fixed case name, an attempt-bound reservation and exactly 23,294,237 binary bytes. The privileged entry verifies the complete executable before staging it. The service resolves the case from its own fixed table. It mounts a read-only root with the verified helper, executable, sibling config and private operand tree. It verifies exact component inventories, mount identity and file bytes. Each operand receives a fresh service pair, with held activation IDs checked before release. Three ordinary-user transfers through the preparation parser, including hashing and process start, took 187–200 ms. The three-second transfer deadline, two-second released-work limit, 96 MiB leaf, 20-task ceiling and 256-byte stderr budget remain in force. The output-exhaustion control tightens stderr to one byte. Actual cgroup charges and timing under the hosted quota await qualification. [Preparation](../../scripts/oci_internal_prepare.py) · [Execution service](../../scripts/oci_internal_service.py)
+The coordinator sends a fixed case name, an attempt-bound reservation and exactly 23,294,237 binary bytes. The privileged entry verifies the complete executable before staging it. The service resolves the case from its own fixed table. It mounts a read-only root with the verified helper, executable, sibling config and private operand tree. It verifies exact component inventories, mount identity and file bytes. Each operand receives a fresh service pair, with held activation IDs checked before release. Three ordinary-user transfers through the preparation parser, including hashing and process start, took 187–200 ms. The three-second transfer deadline, two-second released-work limit, 96 MiB leaf, 20-task ceiling and 256-byte stderr budget remain in force. The output-exhaustion control tightens stderr to one byte. The hosted run established completion within those limits. It supplied no per-operand peak memory measurement. [Preparation](../../scripts/oci_internal_prepare.py) · [Execution service](../../scripts/oci_internal_service.py)
 
 ## Snapshot policy and upstream semantics
 
@@ -92,20 +92,24 @@ Original retirement is a separate requirement. The host binds a release to the m
 
 The ordinary-user tests ran the verified executable through the assembled scanner gate’s release suffix and the real service supervisor. They checked argv, environment, original inode, thread reads, native status and bounded capture. The empty case enumerated the original directory through EOF. A substituted empty directory returned a clean scanner status but failed the original-directory witness. Other controls covered incomplete enumeration, unexpected records, the original denied-directory flags, a path-only finding, an upstream exclusion and output exhaustion. The local prefix stands in for OCI creation and authenticated release. Local results establish no hosted service or retirement identity.
 
-The single owner-dispatched job retains the PR #23 regressions, verifies cold acquisition and cache restoration, and runs the following additional crun cases. These are qualification assertions awaiting a hosted run.
+## PR #24 hosted completion
 
-| Fixture | Required result |
+The owner accepted [PR #24](https://github.com/lloydsmart/ci-workflows/pull/24) at [merge 695113a57b99edc7ae6c2ac7163c9e71f0cddeee](https://github.com/lloydsmart/ci-workflows/commit/695113a57b99edc7ae6c2ac7163c9e71f0cddeee). [Run 48905431003, job 150407010955](https://github.com/lloydsmart/ci-workflows/actions/runs/48905431003/job/150407010955) succeeded on attempt 1, image `20261129.29.1`, kernel `7.0.0-1018-aws`, systemd `255.4-1ubuntu8.19`. [Post-merge Bootstrap CI](https://github.com/lloydsmart/ci-workflows/actions/runs/48905424032) also passed.
+
+All 18 logged source digests matched both the workflow pins and the merged files. The 17 scanner receipts each recorded `populated_zero`, with 34 distinct execution and recovery activations and 17 distinct release identities. Both artefacts recorded cold storage and a verified cache hit. The standalone startup refusal, lifecycle, independent recovery and shfmt controls passed. The following results apply only to this owner-dispatched synthetic run.
+
+| Fixture | Observed result |
 | --- | --- |
 | Staged formatted source with a different working copy | Both tools pass on the staged snapshot, retirement confirmed and aggregate passed |
-| Unchanged working tree | Empty comparison, both tools pass and aggregate passed. Omitting scanner evidence or substituting the staged result blocks |
-| Untracked path-only finding | One scanner finding, formatter passed, aggregate blocked |
-| Formatting violation | Clean scanner, failed formatter, aggregate blocked |
-| Non-empty globally excluded file | Incomplete coverage, aggregate blocked |
-| Invalid candidate policy | Scanner completes independently, planning fails and aggregate blocks |
-| Reduced capture budget or withheld release | Output exhaustion blocks. Withdrawal requires the original-object proof and yields no scanner delivery |
-| Empty input inventory | Zero bytes processed, original directory enumerated through EOF and retirement confirmed before scanner success |
+| Unchanged working tree | The two snapshots compared equal. Local full validation ran both tools and the aggregate passed. The old terminal label overstated the evidence for selective execution. Omitting scanner evidence or substituting the staged result blocks |
+| Untracked path-only finding | One scanner finding, scanner failed, formatter passed and aggregate blocked |
+| Formatting violation | Scanner passed, formatter failed and aggregate blocked |
+| Non-empty globally excluded file | Scanner error for incomplete coverage, aggregate blocked |
+| Invalid candidate policy | Scanner passed independently, planning failed and aggregate blocked |
+| Reduced capture budget or withheld release | Output exhaustion produced a scanner error and blocked the aggregate. Confirmed withdrawal yielded no scanner delivery |
+| Empty input inventory | Zero bytes processed, original directory enumerated through EOF, retirement confirmed, scanner and aggregate passed |
 
-Fixed output includes the scanner disposition, aggregate decision, manifest and scope, proposed runtime identity and digest of the operand receipts. The synthetic repository is checked again after scanning. Committed/full-history and outgoing coverage require separately authorised ref, object and merge-patch work. [Hosted driver](../../scripts/gitleaks-qualification.ts) · [Workflow](../../.github/workflows/oci-workload-lifecycle.yml) · [History obligations](execution-isolation-capabilities.md#independent-secret-scanning)
+Fixed output includes the scanner disposition, aggregate decision, manifest and scope, runtime identity and digest of the operand receipts. The synthetic repository is checked again after scanning. The owner authorised [Phase 4.2b](gitleaks-history.md) for controlled synthetic inputs. [Hosted driver](../../scripts/gitleaks-qualification.ts) · [Workflow](../../.github/workflows/oci-workload-lifecycle.yml) · [History obligations](execution-isolation-capabilities.md#independent-secret-scanning)
 
 The cache-backed local regression passed 285 Node tests and 112 Python experimental tests. The cache-absent scanner run passed four tests and skipped six cache-dependent cases. The coordinator source-manifest SHA-256 for the owner dispatch is `b89ddf330bcb69f20aa03aec215b135f04d4963ed8310ac0e9ce28bccde76d60`.
 

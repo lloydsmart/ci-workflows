@@ -30,6 +30,7 @@ export function establishInvocation(
   platform: string,
   scannerPolicyDigest: string,
   digest: PlanDigest,
+  historyManifest: string | null = null,
 ) {
   if (!sha256(scannerPolicyDigest))
     throw new Error("Invalid scanner policy identity");
@@ -54,7 +55,14 @@ export function establishInvocation(
   const scanner = scannerExpectation(binding, digest);
   if (!sha256(scanner.id)) throw new Error("Invalid scanner identity");
   const kind = binding.run.candidate.kind;
+  if (
+    (historyManifest !== null &&
+      (kind !== "committed" || !sha256(historyManifest))) ||
+    (binding.run.event === "pre-push" && !historyManifest)
+  )
+    throw new Error("Invalid history manifest identity");
   const invocation = Object.freeze({
+    historyManifest,
     version: 1,
     binding,
     scanner: Object.freeze({ ...scanner, binding, id: scanner.id }),

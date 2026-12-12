@@ -314,7 +314,13 @@ async function verifiedExecutable(t: TestContext, imageBuild = false) {
     flag: "wx",
   });
   await mkdir(inputs, { mode: 0o700 });
-  const observe = (path: string, n: number, expected: string, mode: number) => {
+  const observe = (
+    path: string,
+    n: number,
+    expected: string,
+    mode: number,
+    history = false,
+  ) => {
     const r = spawnSync(
       "/usr/bin/python3",
       [
@@ -323,6 +329,7 @@ async function verifiedExecutable(t: TestContext, imageBuild = false) {
         exe,
         expected,
         String(mode),
+        ...(history ? ["history"] : []),
         ...policy.args,
         path,
       ],
@@ -664,4 +671,260 @@ test("a scanner exit or consumption claim without the original retirement cannot
     ),
     /scanner-retirement-unconfirmed/,
   );
+});
+
+test("real historical hunk processing agrees with native Git mode on the controlled graphs", {
+  skip: !imageCache || !process.env.CI_SHFMT_TEST_CACHE,
+}, async (t) => {
+  const { exe, inputs, observe } = await verifiedExecutable(t, true);
+  const { historyTrial, historyScenarios } = await import(
+    "../scripts/history-qualification.ts"
+  );
+  const { historyInput, historyCoverage } = await import(
+    "../src/adapters/gitleaks-history.ts"
+  );
+  const { executeHistoryScanner } = await import(
+    "../src/adapters/gitleaks-execution.ts"
+  );
+  const { captureHistory } = await import("../src/adapters/git-history.ts");
+  const tools = join(dirname(exe), "tools");
+  await mkdir(tools);
+  await symlink("/usr/bin/git", join(tools, "git"));
+  const native = privateHostExchange(() =>
+    spawn(
+      "/usr/bin/python3",
+      ["-ISB", "tests/fixtures/internal-native-host.py"],
+      { env: {}, stdio: ["pipe", "pipe", "ignore"] },
+    ),
+  );
+  for (const scenario of historyScenarios) {
+    const root = await mkdtemp("/tmp/ci-history-native-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const { invocation, view, authority, ordinaryInputs } = await historyTrial(
+      root,
+      scenario,
+      platform,
+      "native",
+    );
+    const { targets } = historyInput(invocation, view);
+    if (scenario === "withdraw" || scenario === "output-limit") {
+      assert.ok(imageCache);
+      await assert.rejects(
+        executeHistoryScanner(
+          invocation,
+          view,
+          await provisionImage(
+            imageTool,
+            localToolCache(imageCache),
+            "cache-only",
+          ),
+          async () => "exited 0 consumed",
+          signal,
+          scenario,
+        ),
+        /scanner-retirement-unconfirmed/,
+      );
+      continue;
+    }
+    const observed = new Set<number>(),
+      detected = new Set<number>();
+    const summaries = [];
+    for (const op of targets) {
+      const directory = op.kind === "directory";
+      const path = join(inputs, op.path);
+      if (!directory) {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, view.content(op.ordinal), {
+          mode: 0o644,
+          flag: "wx",
+        });
+        await chmod(path, 0o644);
+      }
+      try {
+        const { kernel, summary } = observe(
+          op.path,
+          op.size,
+          directory ? "-" : op.sha256,
+          directory ? 0 : 0o644,
+          true,
+        );
+        if (kernel === "consumption=confirmed") observed.add(op.ordinal);
+        if (summary.code === "clean" || summary.code === "findings")
+          detected.add(op.ordinal);
+        summaries.push(summary);
+      } finally {
+        if (!directory) {
+          await rm(path);
+          if (dirname(path) !== inputs)
+            await rm(dirname(path), { recursive: true });
+        }
+      }
+    }
+    const worker = historyCoverage(view, detected);
+    assert.deepEqual(historyCoverage(view, observed), worker);
+    const result = normaliseScannerFindings(targets.length, summaries);
+    if (scenario === "incomplete" || scenario === "historical-policy") {
+      if (scenario === "historical-policy") {
+        assert.equal(summaries.filter((s) => s.code === "findings").length, 1);
+        assert.equal(
+          summaries.filter((s) => s.code === "incomplete-coverage").length,
+          1,
+        );
+      }
+      assert.equal(result.code, "incomplete-coverage");
+      assert.equal(worker.completeHistory, false);
+    } else {
+      assert.ok(
+        worker.completeHistory &&
+          worker.rootPatches &&
+          worker.allRefs &&
+          worker.testedCommit,
+      );
+      assert.equal(result.code, "completed");
+      const count = [
+        "initial",
+        "tag",
+        "rename",
+        "tested",
+        "outgoing",
+        "multiple",
+      ].includes(scenario)
+        ? 1
+        : scenario === "merge"
+          ? 2
+          : 0;
+      assert.equal(result.findings?.length, count);
+      // Behavioural reference only. The fixture has no checkout, hooks,
+      // remotes or attributes in its empty worktree. Never issue receipts.
+      const tips = view.manifest.roots
+        .filter((r) => r.kind === "outgoing")
+        .map((r) => r.commit);
+      const reference = (text: boolean) => {
+        const options = [
+          "--all",
+          "--full-history",
+          "--root",
+          "--no-ext-diff",
+          "--no-textconv",
+          "-m",
+          ...(text ? ["--text", "--no-renames"] : []),
+          "HEAD",
+          ...tips,
+        ];
+        const run = spawnSync(
+          exe,
+          [
+            "git",
+            "--platform=none",
+            `--log-opts=${options.join(" ")}`,
+            "--config",
+            join(dirname(exe), "scanner.toml"),
+            ...policy.args.slice(3),
+            ".",
+          ],
+          {
+            cwd: root,
+            env: {
+              GOMAXPROCS: "1",
+              PATH: tools,
+              GIT_DIR: join(root, ".git"),
+              GIT_WORK_TREE: root,
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL: "/dev/null",
+              GIT_ATTR_NOSYSTEM: "1",
+              GIT_ALLOW_PROTOCOL: "",
+              GIT_TERMINAL_PROMPT: "0",
+              GIT_NO_LAZY_FETCH: "1",
+              GIT_NO_REPLACE_OBJECTS: "1",
+            },
+            timeout: 8000,
+            maxBuffer: 1024,
+          },
+        );
+        if (
+          run.error ||
+          ![0, 23].includes(run.status ?? -1) ||
+          run.stdout.length
+        )
+          throw new Error("reference-incomplete");
+        const report = run.stderr
+          .toString()
+          .replace(/^[^\n]+ INF \d+ commits scanned\.\n/u, "");
+        const total = Number(/scanned ~(\d+) bytes/u.exec(report)?.[1]);
+        if (text)
+          assert.equal(
+            total,
+            targets.reduce((sum, o) => sum + o.size, 0),
+            scenario,
+          );
+        return readScannerSummary(
+          {
+            exitCode: run.status ?? -1,
+            stdout: run.stdout,
+            stderr: Buffer.from(report),
+          },
+          total,
+        );
+      };
+      const compared = reference(true);
+      assert.equal(compared.code, count ? "findings" : "clean", scenario);
+      assert.equal(compared.findings, count, scenario);
+      if (scenario === "tested") {
+        const attributes = join(root, ".gitattributes");
+        await writeFile(attributes, ".past -diff\n");
+        try {
+          assert.equal(reference(false).code, "clean");
+          assert.equal(reference(true).code, "findings");
+        } finally {
+          await rm(attributes);
+        }
+      }
+    }
+    assert.equal(
+      (await captureHistory(root, authority, signal)).digest,
+      view.digest,
+    );
+    const repo = await GitRepository.open(root);
+    try {
+      const { inputs: planning, snapshot } = await ordinaryInputs(repo);
+      const cache = process.env.CI_SHFMT_TEST_CACHE;
+      assert.ok(shfmtTool && cache);
+      const checked = await executeInternalAssignment(
+        invocation,
+        planning,
+        snapshot,
+        shfmtTool,
+        await provisionTool(shfmtTool, localToolCache(cache), "cache-only"),
+        native,
+      );
+      const gate = evaluateAggregate(
+        checked.invocation,
+        checked.outcome,
+        {
+          taskHosts: checked.host ? [checked.host] : [],
+          taskDeliveries: checked.delivery ? [checked.delivery] : [],
+          scannerHosts: [],
+          scannerDeliveries: [],
+        },
+        planDigest,
+      );
+      assert.equal(gate.scanner.outcome, "missing");
+      assert.equal(gate.decision, "blocked");
+      if (scenario === "planning")
+        assert.equal(checked.outcome.status, "planning-failed");
+      else {
+        assert.deepEqual(gate.blockers, ["scanner"]);
+        if (scenario === "compared") {
+          assert.equal(checked.outcome.status, "planned");
+          assert.equal(checked.outcome.plan.impact.comparisonMode, "compared");
+          assert.deepEqual(checked.outcome.plan.impact.changedPaths, []);
+          assert.deepEqual(checked.outcome.plan.impact.fallbacks, []);
+          assert.deepEqual(gate.tasks, []);
+          assert.equal(checked.original, undefined);
+        } else assert.equal(checked.validator, "formatted");
+      }
+    } finally {
+      await repo.close();
+    }
+  }
 });
