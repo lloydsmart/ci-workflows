@@ -10,10 +10,14 @@ import oci_shfmt
 from test_oci_fixture_helper import install_filter
 
 
-def oci_filter(dialect):
+def oci_filter(dialect, *, scanner=False):
     lifecycle = runpy.run_path(str(Path(candidate.__file__).with_name("oci-workload-lifecycle.py")))
     config = lifecycle["configuration"]("supervised", 61001, 61001)
-    oci_shfmt.configure(config, dialect)
+    if scanner:
+        import oci_gitleaks
+        oci_gitleaks.configure(config, dialect)
+    else:
+        oci_shfmt.configure(config, dialect)
     policy = config["linux"]["seccomp"]
     assert policy.keys() == {"architectures", "defaultAction", "defaultErrnoRet", "syscalls"}
     assert policy["architectures"] == ["SCMP_ARCH_X86_64"]

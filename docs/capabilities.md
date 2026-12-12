@@ -6,7 +6,7 @@ The Phase 2C registry declares the ten capability identities below. Each names a
 
 | Module | Candidate tool | What the first consumer needs from the check |
 | --- | --- | --- |
-| `secrets.scan` | Gitleaks | An independent hosted scan and corresponding local modes. Preserve Homelab's full-history, staged and pre-push controls. |
+| `secrets.scan` | Gitleaks | Phase 4.2a snapshot preparation and local native review. The verified stdlib executable covers regular files and empty-directory enumeration locally. The scanner service and combined aggregate await hosted qualification. Full-history and outgoing coverage await Phase 4.2b. [Scanner contract and evidence](architecture/gitleaks-snapshot.md) |
 | `markdown.lint` | markdownlint-cli2 | Check Markdown using a reviewed invocation that controls config discovery, custom rules and plugins. |
 | `yaml.lint` | yamllint | Check YAML syntax and lint policy even when a file also has a more specific validation contract. |
 | `actions.lint` | actionlint | Check workflow structure and expressions as repository data. |
@@ -15,7 +15,7 @@ The Phase 2C registry declares the ten capability identities below. Each names a
 | `python.lint` | Ruff | Check applicable Python sources against the effective lint policy. |
 | `python.format` | Ruff | Check formatting without rewriting sources, under its own scope and exclusions. |
 | `shell.lint` | ShellCheck | Select compatible shell inputs using dialect evidence, including extensionless scripts. |
-| `shell.format` | shfmt | Phase 4.1 checks POSIX sh, Bash, mksh and Bats on controlled synthetic inputs with formatting-specific exclusions. [Invocation, limits and evidence](architecture/shell-format.md) |
+| `shell.format` | shfmt | PR #23 qualified Phase 4.1 on the recorded hosted profile for POSIX sh, Bash, mksh and Bats on controlled synthetic inputs with formatting-specific exclusions. [Invocation, limits and evidence](architecture/shell-format.md) |
 
 Secret scanning applies independently of other detected capabilities. The remaining modules may overlap. For example, a workflow may receive YAML lint, Actions lint and Actions security checks, each with its own result.
 

@@ -369,7 +369,14 @@ def verified_file(root, name, digest, private_root, received=None, size_limit=65
               and (received is None or (os.path.samestat(st, os.fstat(received))
                                         and formats.mount_id(fd) == formats.mount_id(received))),
               "helper_image_identity")
-        check(hashlib.sha256(read_record(fd, size_limit)).hexdigest() == digest, "helper_image_digest")
+        checksum = hashlib.sha256()
+        offset = 0
+        while offset < st.st_size:
+            chunk = os.pread(fd, min(65536, st.st_size - offset), offset)
+            check(chunk, "helper_image_short")
+            checksum.update(chunk)
+            offset += len(chunk)
+        check(not os.pread(fd, 1, offset) and checksum.hexdigest() == digest, "helper_image_digest")
     finally:
         os.close(fd)
 
@@ -388,6 +395,8 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
     expected = {"dev", "proc", "formats", "gate", "sample", "interpreter"}
     if assignment is not None:
         expected = {"dev", "proc", "formats", "gate", "inputs"}
+        if assignment.scanner:
+            expected.add("scanner.toml")
     if supervised:
         expected.update(("scratch", "leader"))
     if payload_name == "/probe":
@@ -411,7 +420,7 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
         if assignment is None:
             verified_file(rootfd, "leader", hashlib.sha256(formats.loads.image(load)).hexdigest(), root, fds["payload"])
         else:
-            assignment.verify(rootfd, root, fds)
+            assignment.verify(rootfd, root, fds, stack)
     check(mounts[b"/"].matches(rootfd), "helper_root_mount_identity")
     check(mounts[b"/formats"].matches(fds["formats"])
           and os.path.samestat(os.stat("formats", dir_fd=rootfd, follow_symlinks=False), os.fstat(fds["formats"])),
@@ -427,6 +436,10 @@ def observe(stack, channel, pid, proc, root, payload_name, membership, pidfd, mi
         import oci_shfmt
         dialect = oci_shfmt.CASES[assignment.source].encode("ascii")
         check(kernel_record(proc, "cmdline", 128) == b"/gate\0/leader\0-ln=" + dialect + b"\0", "formatter_argv")
+        gate_digest = hashlib.sha256(assignment.helper).hexdigest()
+    if assignment is not None and assignment.scanner:
+        check(kernel_record(proc, "cmdline", 256) == b"/gate\0/leader\0" + assignment.path.encode() + b"\0"
+              and os.path.samestat(os.stat("cwd", dir_fd=proc), os.stat("inputs", dir_fd=rootfd)), "scanner_argv_cwd")
         gate_digest = hashlib.sha256(assignment.helper).hexdigest()
     verified_file(rootfd, "gate", gate_digest, root, fds["exe"])
     if assignment is None:

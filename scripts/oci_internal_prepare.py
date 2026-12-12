@@ -1,6 +1,6 @@
 """Fixed privileged experiment entry after PR #19–21 controls on the same VM.
 
-Only two fixed file images cross this boundary. Unit names, settings, code,
+Only reviewed synthetic inputs and pinned tool images cross this boundary. Unit names, settings, code,
 destinations and identities are owned here. Workload data never enters a log.
 """
 from contextlib import ExitStack
@@ -35,6 +35,23 @@ def frame(seconds, limit, fd=0):
 def read_assignment():
     initial = frame(3, 1200)
     formatter = (initial or b"").startswith(b"shfmt ")
+    if (initial or b"").startswith(b"gitleaks "):
+        import oci_gitleaks as scanner
+        match = re.fullmatch(rb"gitleaks (" + HEX + rb") ([a-z-]{1,16})", initial)
+        if not match or match[2].decode() not in scanner.CASES:
+            return None
+        # A fixed-size binary frame avoids a second 31 MB Base64 allocation.
+        # No path, arbitrary input bytes or caller-selected executable is staged.
+        tool = bytearray()
+        end = time.monotonic() + 3
+        while len(tool) < scanner.SIZE and select.select([0], [], [], max(0, end-time.monotonic()))[0]:
+            chunk = os.read(0, min(65536, scanner.SIZE - len(tool)))
+            if not chunk or time.monotonic() >= end:
+                break
+            tool.extend(chunk)
+        if len(tool) != scanner.SIZE or hashlib.sha256(tool).hexdigest() != scanner.DIGEST:
+            return None
+        return "scanner", match[1], tool, match[2]
     if formatter:
         # This path and both imported modules are installed from pinned bytes
         # under the root-owned, non-delegated directory by the owner dispatch.
@@ -65,7 +82,7 @@ def read_assignment():
         expected = PROBE
     if hashlib.sha256(tool).hexdigest() != expected:
         return None
-    return formatter, lease, tool, source
+    return "formatter" if formatter else "probe", lease, tool, source
 
 
 def main():
@@ -86,7 +103,8 @@ def main():
         if assignment is None:
             emit(b"refused")
             return
-        formatter, lease, tool, source = assignment
+        kind, lease, tool, source = assignment
+        formatter, scanner = kind == "formatter", kind == "scanner"
         staged = []
         proof = []
         def run(unit):
@@ -113,7 +131,7 @@ def main():
                 observed = [line for line in initial_log.splitlines() if line.startswith(b"observed ")]
                 prep.require(len(initial_log) <= 8192 and len(observed) == 1 and
                              re.fullmatch(rb"observed(?: [0-9a-f]{64}){3}" +
-                                          (rb" (?:posix|bash|mksh|bats)" if formatter else b""), observed[0]), "mounted_files")
+                                          (rb" (?:posix|bash|mksh|bats)" if formatter else b" " + source + b" " + HEX if scanner else b""), observed[0]), "mounted_files")
                 emit(b"held", lease, activation, holder, *observed[0].split()[1:])
                 decision = frame(2.5, 210)
                 prefix = b"select " + lease + b" " + activation + b" " + holder + b" "
@@ -137,14 +155,19 @@ def main():
                              and empty[0] in (b"canary_empty_proof=populated_zero", b"canary_empty_proof=original_offlined"),
                              "original_observation")
                 record = natives[0].split()
+                consumption = []
+                if scanner:
+                    consumption = record[-1:]
+                    prep.require(consumption in ([b"consumed"], [b"incomplete"]), "scanner_observation")
+                    record = record[:-1]
                 prep.require(len(record) == 5 and (record[1] == b"withdrawn") != bool(release)
                              and record[1] in (b"withdrawn", b"exited", b"signalled", b"exec_failed", b"setup_failed",
                                                b"resource_limit", b"output_limit", b"cancelled", b"timeout", b"descendants")
                              and re.fullmatch(rb"-|-?[0-9]{1,3}", record[2])
                              and all(re.fullmatch(rb"-|(?:[0-9a-f]{2}){1,512}", x) and len(x) <= limit
-                                     for x, limit in zip(record[3:], (1024, 512) if formatter else (2, 2), strict=True)), "native_observation")
+                                     for x, limit in zip(record[3:], (1024, 512) if formatter else (1, 512) if scanner else (2, 2), strict=True)), "native_observation")
                 proof.extend((b"retired", lease, activation, holder, selected if release else b"-",
-                              empty[0].split(b"=")[1], *record[1:]))
+                              empty[0].split(b"=")[1], *record[1:], *consumption))
         try:
             for name, data in (("selected-tool", tool), ("selected-input", source)):
                 path = ROOT / "code" / name
@@ -152,7 +175,8 @@ def main():
                     staged.append(path)
                     dst.write(data)
                     dst.seek(0)
-                    prep.require(dst.read(len(data) + 1) == data and stat.S_ISREG(os.fstat(dst.fileno()).st_mode),
+                    prep.require(hashlib.file_digest(dst, "sha256").digest() == hashlib.sha256(data).digest()
+                                 and os.fstat(dst.fileno()).st_size == len(data) and stat.S_ISREG(os.fstat(dst.fileno()).st_mode),
                                  "handoff_bytes")
                     os.fchmod(dst.fileno(), 0o444)
             prep.experiment(run, existing=True)

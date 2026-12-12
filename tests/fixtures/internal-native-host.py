@@ -26,7 +26,11 @@ def exercise():
     if assignment is None:
         print("refused", flush=True)
         return 0
-    formatter, lease, image, source = assignment
+    kind, lease, image, source = assignment
+    if kind not in ("probe", "formatter"):
+        print("refused", flush=True)
+        return 0
+    formatter = kind == "formatter"
     unit, holder = b"a" * 32, b"c" * 32
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         base = Path(tmp)

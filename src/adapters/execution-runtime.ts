@@ -12,6 +12,8 @@ import {
   shfmtArguments,
   type ShfmtDialect,
 } from "./shfmt.ts";
+import { imageTool, scannerFilters } from "./gitleaks-image-tool.ts";
+import { imageScannerPolicy } from "./gitleaks-snapshot.ts";
 import { sha256 } from "./execution-tree.ts";
 
 // The synthetic probe retains its original closure. The platform revision
@@ -81,18 +83,67 @@ export function shfmtManifest(dialect: ShfmtDialect) {
   freezeEvidence(manifest);
   return manifest;
 }
+export const scannerRuntime = {
+  ...runtimeManifest,
+  version: 3,
+  arguments: ["/leader", ...imageScannerPolicy.args],
+  operand: imageScannerPolicy.operand,
+  environment: imageScannerPolicy.environment,
+  cwd: imageScannerPolicy.cwd,
+  filters: scannerFilters,
+  configuration: {
+    destination: "/scanner.toml",
+    mode: 0o400,
+    content: imageScannerPolicy.configuration,
+  },
+  hostWitness:
+    "c5a8bb2a265d022f7378c83e13c3d2d5bc7ef2dfc0d2582f38d16c62d65ec1c8",
+  operandVerification:
+    "mounted read-only input subtree, held source identity, per-thread kernel reads to EOF",
+  retirement:
+    "same activation independent holder, original leaf empty or offlined",
+
+  files: [
+    {
+      ...runtimeManifest.files[0],
+      name: "gitleaks",
+      size: imageTool.files[0].size,
+      sha256: imageTool.files[0].sha256,
+    },
+    { ...runtimeManifest.files[1], sha256: scannerFilters.gate },
+  ],
+} as const;
+freezeEvidence(scannerRuntime);
 export function takeStaticClosure(
   selected: ToolDescriptor,
   supplied: ProvisioningResult,
   dialect?: ShfmtDialect,
+) {
+  if (dialect && selected !== shfmtTool) throw new Error("runtime-unavailable");
+  return verifyClosure(
+    selected,
+    supplied,
+    dialect ? shfmtManifest(dialect) : runtimeManifest,
+  );
+}
+
+export function takeScannerClosure(supplied: ProvisioningResult) {
+  return verifyClosure(imageTool, supplied, scannerRuntime);
+}
+
+function verifyClosure(
+  selected: ToolDescriptor,
+  supplied: ProvisioningResult,
+  manifest:
+    | typeof scannerRuntime
+    | typeof runtimeManifest
+    | ReturnType<typeof shfmtManifest>,
 ) {
   const refuse = (): never => {
     throw new Error("runtime-unavailable");
   };
   if (supplied.status !== "provisioned" || !provisionedFor(supplied, selected))
     return refuse();
-  if (dialect && selected !== shfmtTool) return refuse();
-  const manifest = dialect ? shfmtManifest(dialect) : runtimeManifest;
   const files = supplied.payload.takeFiles();
   const expected = manifest.files[0];
   const evidence = supplied.evidence;

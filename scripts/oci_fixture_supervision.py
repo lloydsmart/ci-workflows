@@ -109,7 +109,7 @@ class Completion(NamedTuple):
     held_streams: tuple
 
 
-def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2, ready=None, at_exec=None, descendants=None, expected=(b"", b""), consume=None, interrupted=None):
+def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2, ready=None, at_exec=None, descendants=None, expected=(b"", b""), consume=None, interrupted=None, witness=None):
     """Called immediately after the single release. Caller retains cgroup cleanup."""
     stop_deadline = time.monotonic() + runtime
     check(event(wait_for(init, deadline), FORK_EVENT), "supervisor_fork_missing")
@@ -121,7 +121,11 @@ def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2,
         leaderfd = os.pidfd_open(leader)
         stack.callback(os.close, leaderfd)
         check(event(wait_for(leader, deadline), STOP_EVENT), "leader_birth_stop")
-        trace(SETOPTIONS, leader, TRACEEXEC | EXITKILL)
+        options = TRACEEXEC | EXITKILL
+        if witness is not None:
+            from oci_scanner_witness import OPTIONS
+            options = OPTIONS
+        trace(SETOPTIONS, leader, options)
         trace(DETACH, init)
         trace(CONT, leader)
         executed = forced = False
@@ -130,9 +134,20 @@ def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2,
         while True:
             now = time.monotonic()
             check(now < deadline, "completion_deadline")
+            activity = False
+            if witness is not None:
+                for tid in tuple(witness.tids):
+                    found, raw = os.waitpid(tid, os.WNOHANG | 0x40000000)
+                    if found:
+                        activity = True
+                        if os.WIFSTOPPED(raw):
+                            witness.resume(tid, raw)
+                        else:
+                            witness.thread_exit(tid)
             if status is None:
                 found, raw = os.waitpid(leader, os.WNOHANG)
                 if found:
+                    activity = True
                     if event(raw, EXEC_EVENT):
                         check(not executed and os.path.samestat(target, os.stat(f"/proc/{leader}/exe")),
                               "exec_identity")
@@ -140,6 +155,8 @@ def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2,
                         if at_exec is not None:
                             at_exec(leaderfd)
                         trace(CONT, leader)
+                    elif witness is not None and executed and os.WIFSTOPPED(raw):
+                        witness.resume(leader, raw)
                     elif os.WIFSTOPPED(raw):
                         sig = os.WSTOPSIG(raw)
                         check(executed and raw >> 16 == 0 and sig not in
@@ -151,7 +168,7 @@ def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2,
                         exited_at = now
             if init_status is None:
                 init_status = os.waitid(os.P_PIDFD, initfd, os.WEXITED | os.WNOHANG)
-            capture.drain(2)
+            capture.drain(0 if activity and witness is not None else 1 if witness is not None else 2)
             if ready is not None and executed and capture.observed[0]:
                 ready(leaderfd)
                 ready = None
@@ -180,7 +197,8 @@ def collect(init, initfd, target, capture, deadline, *, cancel=False, runtime=2,
                 # external owner separately kills and observes the original leaf.
                 signal.pidfd_send_signal(initfd, signal.SIGKILL)
                 forced = True
-            if status is not None and init_status is not None and not capture.open:
+            if (status is not None and init_status is not None and not capture.open
+                    and (witness is None or not witness.tids)):
                 break
         init_wait = (init_status.si_code, init_status.si_status)
         check(init_wait == (os.CLD_EXITED, 0) or forced and init_wait == (os.CLD_KILLED, signal.SIGKILL),
