@@ -14,7 +14,12 @@ export function compatibleComparison(
   impact: ImpactAssessment,
 ) {
   if (impact.comparisonMode === "full") return impact.comparisons.length === 0;
-  if (event === "schedule" || event === "workflow_dispatch") return false;
+  if (
+    event === "pre-push" ||
+    event === "schedule" ||
+    event === "workflow_dispatch"
+  )
+    return false;
   if (impact.comparisonMode === "fallback")
     return impact.comparisons.length === 0;
   const purposes = impact.comparisons.map((c) => c.purpose).join(",");

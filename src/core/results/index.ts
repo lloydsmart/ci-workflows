@@ -165,6 +165,7 @@ export function evaluateAggregate(
         established.scannerMode,
         established.scannerPolicyDigest,
         digest,
+        established.historyManifest,
       )
     : null;
   const scan = reconcileEvidence(

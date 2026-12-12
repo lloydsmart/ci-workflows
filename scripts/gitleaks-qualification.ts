@@ -46,6 +46,7 @@ export async function qualifySnapshots(
       if (!head || !shfmtTool) throw new Error();
       const revision = { ...head, repository };
       const trusted = await repo.snapshot({ kind: "committed", revision });
+      const accepted = [];
       let staged:
         | Awaited<ReturnType<typeof executeSnapshotScanner>>
         | undefined;
@@ -185,6 +186,8 @@ export async function qualifySnapshots(
           );
         const gate = evaluate(scanner);
         if (scenario === "staged") staged = scanner;
+        if (scenario === "staged" || scenario === "unchanged")
+          accepted.push({ host: scanner.host, delivery: scanner.delivery });
         if (
           scenario === "unchanged" &&
           (!staged ||
@@ -192,9 +195,15 @@ export async function qualifySnapshots(
             evaluate().decision !== "blocked")
         )
           throw new Error();
+        if (
+          scenario === "unchanged" &&
+          (ordinary.outcome.status !== "planned" ||
+            ordinary.outcome.plan.impact.comparisonMode !== "full")
+        )
+          throw new Error();
         if (scenario === "unchanged")
           console.log(
-            "missing_scanner=blocked substituted_mode=blocked empty_comparison=scanned",
+            "missing_scanner=blocked substituted_mode=blocked equal_snapshots=confirmed local_validation=full",
           );
         if (
           scenario === "planning" &&
@@ -221,11 +230,12 @@ export async function qualifySnapshots(
         )
           throw new Error();
         if (
-          scenario !== "empty" &&
           gate.decision !==
-            (scenario === "unchanged" || scenario === "staged"
-              ? "passed"
-              : "blocked")
+          (scenario === "unchanged" ||
+          scenario === "staged" ||
+          scenario === "empty"
+            ? "passed"
+            : "blocked")
         )
           throw new Error();
         console.log(
@@ -237,6 +247,7 @@ export async function qualifySnapshots(
           );
         if (extra) await rm(join(root, extra));
       }
+      return accepted;
     } finally {
       await repo.close();
     }

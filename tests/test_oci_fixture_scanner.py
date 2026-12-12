@@ -19,6 +19,7 @@ import oci_shfmt
 import oci_fixture_helper as helper
 import oci_fixture_supervision as sup
 from oci_scanner_witness import Consumption, dirents
+from oci_internal_service import HunkConsumption
 from shfmt_seccomp import oci_filter, inherited_filters
 from test_oci_fixture_supervision import LOCAL
 from test_oci_fixture_helper import assemble
@@ -32,6 +33,9 @@ class ScannerTrial(unittest.TestCase):
         pins = (SCRIPTS.parent / "src/adapters/gitleaks-image-tool.ts").read_text()
         self.assertIn(hashlib.sha256((SCRIPTS/"oci_scanner_witness.py").read_bytes()).hexdigest(),
                       (SCRIPTS.parent/"src/adapters/execution-runtime.ts").read_text())
+        self.assertIn(hashlib.sha256((SCRIPTS/"oci_internal_service.py").read_bytes()).hexdigest(),
+                      (SCRIPTS.parent/"src/adapters/execution-runtime.ts").read_text())
+        self.assertTrue(all(len(key) <= 16 for key in scanner.CASES))
         for data in (scanner.gate(), scanner.filter_bytes(), oci_filter(".", scanner=True)):
             self.assertIn(hashlib.sha256(data).hexdigest(), pins)
 
@@ -148,7 +152,8 @@ os._exit(0)
             alternate.mkdir()
             spare = fcntl.fcntl(target.fileno(), fcntl.F_DUPFD_CLOEXEC, 13)
             stack.callback(os.close,spare)
-            for case in ("empty","substituted","formatted","finding","excluded","output-limit"):
+            for case in ("empty","substituted","formatted","finding","excluded","output-limit","h-past","h-ordinary","h-attributes",
+                         "h-old-policy","h-old-ignore","h-old-baseline","h-output-limit"):
                 operand, source = scanner.CASES["empty" if case=="substituted" else case]
                 if operand != ".":
                     (inputs/operand).write_bytes(source)
@@ -159,7 +164,7 @@ os._exit(0)
                 with ExitStack() as run:
                     fd = os.open(alternate if case=="substituted" else inputs/operand,os.O_RDONLY)
                     run.callback(os.close,fd)
-                    witness = Consumption(fd)
+                    witness = (HunkConsumption if case.startswith("h-") else Consumption)(fd)
                     with subprocess.Popen([gate,operand],cwd=inputs,env={},pass_fds=(target.fileno(),13),
                                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                                           preexec_fn=handoff) as process:
@@ -169,7 +174,7 @@ os._exit(0)
                         process.stdin.write(b"G")
                         process.stdin.close()
                         capture = sup.Capture([process.stdout.fileno(),process.stderr.fileno()],
-                                              (0,1,1) if case=="output-limit" else (0,256,256))
+                                              (0,1,1) if case in ("output-limit","h-output-limit") else (0,256,256))
                         def check_exec(leaderfd):
                             from oci_fixture_observer import live_pid
                             proc = Path("/proc") / str(live_pid(leaderfd))
@@ -181,10 +186,10 @@ os._exit(0)
                                               witness=witness,at_exec=check_exec,consume=lambda *_:None)
                         process.returncode = 0  # collect owns the original init wait
                         self.assertTrue(outcome.executed)
-                        if case=="output-limit":
+                        if case in ("output-limit","h-output-limit"):
                             self.assertEqual(outcome.cause,"output_limit")
                         else:
-                            self.assertEqual((outcome.cause,outcome.native),("exited",23 if case=="finding" else 0))
-                            self.assertEqual(witness.complete(),case not in ("substituted","excluded"))
+                            self.assertEqual((outcome.cause,outcome.native),("exited",23 if case in ("finding","h-past") else 0))
+                            self.assertEqual(witness.complete(),case not in ("substituted","excluded","h-old-policy"))
                 if operand!=".":
                     (inputs/operand).unlink()

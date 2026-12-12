@@ -29,6 +29,19 @@ SOURCE = b"unit\n"
 check = supervision.check
 
 
+class HunkConsumption(Consumption):
+    """A split positive read could change the detector's fragment boundaries."""
+    split = False
+
+    def resume(self, tid, status):
+        super().resume(tid, status)
+        if not self.directory and 0 < self.consumed < self.source.st_size:
+            self.split = True
+
+    def complete(self):
+        return not self.split and super().complete()
+
+
 class Assignment:
     """Independently verify the staged tool and resolve only fixed synthetic operands."""
 
@@ -104,7 +117,7 @@ class Assignment:
                       and st.st_size == len(self.source) and os.pread(parent, st.st_size + 1, 0) == self.source,
                       "scanner_operand")
             check(os.path.samestat(os.fstat(parent), (root / self.operand).lstat()), "scanner_original")
-            self.witness = Consumption(parent)
+            self.witness = (HunkConsumption if self.case.startswith("h-") else Consumption)(parent)
         else:
             self.verify_sample(rootfd, root)
         observer.verified_file(rootfd, "leader", self.digest, root, handles["payload"], len(self.tool))
@@ -173,7 +186,7 @@ class Assignment:
                 raise
             limits = (512, 256, 512) if self.formatter else (1, 1, 2)
             if self.scanner:
-                limits = (0, 1, 1) if self.case == "output-limit" else (0, 256, 256)
+                limits = (0, 1, 1) if self.case in ("output-limit", "h-output-limit") else (0, 256, 256)
             capture = supervision.Capture(readers, limits)
             def occupants():
                 data = os.pread(members, 4097, 0)

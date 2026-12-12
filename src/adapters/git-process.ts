@@ -34,6 +34,7 @@ export async function runGit(
         PATH: "/usr/bin:/bin",
         LC_ALL: "C",
         GIT_CONFIG_NOSYSTEM: "1",
+        GIT_ATTR_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_TERMINAL_PROMPT: "0",
         GIT_ALLOW_PROTOCOL: "",

@@ -18,10 +18,14 @@ from test_oci_fixture_helper import install_filter
 from shfmt_seccomp import inherited_filters, oci_filter
 import oci_gitleaks
 from oci_scanner_witness import Consumption, OPTIONS
+from oci_internal_service import HunkConsumption
 from oci_fixture_supervision import SETOPTIONS, check, trace
 
 
 def observe(executable, expected_digest, expected_mode, args):
+    history = args[0] == "history"
+    if history:
+        args = args[1:]
     operand = args[-1]
     with open(executable, "rb") as image:
         image_stat = os.fstat(image.fileno())
@@ -36,7 +40,13 @@ def observe(executable, expected_digest, expected_mode, args):
               stat.S_ISSOCK(s) or stat.S_ISFIFO(s) for s in (os.fstat(3).st_mode, os.fstat(4).st_mode)), "control")
     with open("../scanner.toml", "rb") as config:
         check(config.read(65) == b"[extend]\nuseDefault = true\n", "config")
-    check(not any(os.path.lexists(p) for p in (".gitleaksignore", ".gitleaks.toml", "../absent")), "policy")
+    # The two historical controls have only the exact named file as data.
+    # The CLI looks for an ignore file below the source, which is a regular file.
+    for key in ("old-ignore", "old-policy"):
+        name, data = oci_gitleaks.HISTORY[key]
+        if os.path.lexists(name):
+            check(history and operand == name and expected_digest == hashlib.sha256(data).hexdigest(), "policy")
+    check(not os.path.lexists("../absent"), "policy")
     fd = os.open(operand, os.O_RDONLY | os.O_NOFOLLOW)
     source = os.fstat(fd)
     directory = operand == "." and stat.S_ISDIR(source.st_mode)
@@ -48,7 +58,7 @@ def observe(executable, expected_digest, expected_mode, args):
               stat.S_IMODE(source.st_mode) == int(expected_mode) and
               hashlib.sha256(os.pread(fd, source.st_size + 1, 0)).hexdigest() == expected_digest,
               "manifest")
-    witness = Consumption(fd)
+    witness = (HunkConsumption if history else Consumption)(fd)
     child = os.fork()
     if child == 0:
         try:

@@ -74,9 +74,9 @@ jobs:
           fetch_probe oci_fixture_supervision.py 70f5e89ebb5b033e2b09f9394fb9db58c35c007efa7e0e91e31f5799fb981c8d
           fetch_probe oci_fixture_qualification.py 2cc0ae983e759dd00c5549132a9e52c74b375ac705b07d0b40d7870e13f640b3
           fetch_probe oci_fixture_recovery.py b9b02f264e501bcec2a7ba8405ec1b23071003ef01d71355beb83ad2af98afcb
-          fetch_probe oci_internal_service.py ea6e43e31cb7ce3a2e505158c4629977dab9cdcce0357e9593ac7c10cff4b8a7
+          fetch_probe oci_internal_service.py 513057159c11ddf73d8390a7b9f529382b94036689e2ee2db2bbf96449a92f68
           fetch_probe oci_shfmt.py dc0578fb1d0c11cefe732d39a22f3f431c0fc424014122564707917919d965bf
-          fetch_probe oci_gitleaks.py 9538bd3ef7e77ceaab32bb8a0de01679527b87d29489c3b2fc50d77097603020
+          fetch_probe oci_gitleaks.py 6db308bc91769e0f99cf754037153c65e4c3aac46e6ce35e77f50941d33ca571
           fetch_probe oci_scanner_witness.py c5a8bb2a265d022f7378c83e13c3d2d5bc7ef2dfc0d2582f38d16c62d65ec1c8
           fetch_probe oci_internal_prepare.py ec9fa4b98d613ce17ac070cdb6d6ce1c29555658b47fce655033ae712e286304
           # Only the workflow supplies names and pins. Root receives source bytes on stdin.
@@ -141,7 +141,7 @@ jobs:
           git -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
           digest=$(git ls-files -z -- src scripts tests .npmrc package.json package-lock.json |
             LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)
-          [[ "${digest%% *}" == b89ddf330bcb69f20aa03aec215b135f04d4963ed8310ac0e9ce28bccde76d60 ]]
+          [[ "${digest%% *}" == df387cdb8f53439f89c29ab93d32da6e2b0f9626a5d5cc64185316cf582228ff ]]
           node_root="$RUNNER_TEMP/internal-node"
           mkdir "$node_root"
           /usr/bin/curl -q --fail --silent --proto '=https' --max-time 60 --max-filesize 67108864 \
