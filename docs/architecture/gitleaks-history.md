@@ -1,6 +1,6 @@
 # Phase 4.2b committed history and outgoing updates
 
-The owner authorised a controlled synthetic trial after [PR #24](gitleaks-snapshot.md#pr-24-hosted-completion). **Proposed for owner review** — build the verified history on the trusted host and deliver one exact added hunk per isolated scanner process. Keep Git outside the payload. Only the [owner-dispatched experiment](../../.github/workflows/oci-workload-lifecycle.yml) can qualify a passing aggregate. Production admission, public hooks, consumer runs and authenticated remote acquisition remain closed.
+The owner authorised a controlled synthetic trial after [PR #24](gitleaks-snapshot.md#pr-24-hosted-completion). The trusted host builds the verified history and delivers one exact added hunk per isolated scanner process. Git stays outside the payload. The [owner-dispatched experiment](../../.github/workflows/oci-workload-lifecycle.yml) produced [partial hosted evidence](#pr-25-partial-hosted-evidence). **Phase 4.2b qualification remains incomplete.** Production admission, public hooks, consumer runs and authenticated remote acquisition remain closed.
 
 ## Authority and closure
 
@@ -35,7 +35,8 @@ For text, the source calls [Raw on added lines](https://github.com/gitleaks/go-g
 | [GHCR 8.30.1 stdlib tool set](gitleaks-snapshot.md#published-stdlib-image) | `94d2e9e6197db42671391492c14cfe861ed0bacdcc3280163eab0d94afa16162` |
 | [History policy](../../src/adapters/gitleaks-history.ts) | `fd6216385e0145083316fff1caacea6f3666a821543abc1a90a7c8ad8ed763d5` |
 | [Proposed history runtime](../../src/adapters/execution-runtime.ts) | `ee72882ba1de15cf687a1b94875d4f9565569f508ed71f56528ec982fc7eff44` |
-| Owner-dispatch coordinator source manifest | `df387cdb8f53439f89c29ab93d32da6e2b0f9626a5d5cc64185316cf582228ff` |
+| PR #25 coordinator source manifest | `df387cdb8f53439f89c29ab93d32da6e2b0f9626a5d5cc64185316cf582228ff` |
+| Coordinator source manifest with corrected assertions | `fd7e82e22263c9ce35868bce0ed0d863ee8b8b1d5fa6f6955c8b10a6114ba614` |
 
 Use the exact [single-operand invocation](gitleaks-snapshot.md#snapshot-policy-and-upstream-semantics) with the 222 upstream rules, fixed sibling config, full redaction, no baseline, absent ignore location, inline allowances disabled, five decode passes, zero archive depth and findings exit 23. Only the fixed synthetic table can supply bytes and names to the service. Each hunk appears as read-only regular data, including text from executable files. No additional syscall, executable-memory or signal permission is needed. The standalone refusal remains in force.
 
@@ -60,3 +61,22 @@ The [local graph tests](../../tests/git-history.test.ts) exercise both storage f
 Clean and equal-tree histories scanned cleanly. A detector-shaped commit message alone did not trigger a finding. The initial-only, annotated-tag, renamed path, detached tested, outgoing branch and multiple-update cases each yielded one finding. The merge resolution yielded two. The historical policy case retained the finding but lost coverage on the globally excluded TOML. A skipped ordinary file also left coverage incomplete. Invalid ordinary policy did not suppress scanning. The compared push used two distinct equal-tree commits, an independently built baseline context, no fallback and zero ordinary tasks. The ordinary-user controls withheld scanner service evidence and the local gate blocked.
 
 The [hosted driver](../../scripts/history-qualification.ts) requires genuine passing combined and compared aggregates, negative dispositions, cancellation before release, original retirement, refusal of both snapshot modes, stale attempts and substituted outgoing manifests. It runs after the existing lifecycle, recovery, formatter and snapshot controls. Hosted history qualification remains outstanding. Only the owner may dispatch the synthetic experiment on the recorded disposable AWS profile. No consumer coverage is claimed.
+
+## PR #25 partial hosted evidence
+
+[PR #25](https://github.com/lloydsmart/ci-workflows/pull/25) merged at [`9c125ffae8a0f524ff413751adbb16a0d0d71da4`](https://github.com/lloydsmart/ci-workflows/commit/9c125ffae8a0f524ff413751adbb16a0d0d71da4). [Post-merge Bootstrap CI](https://github.com/lloydsmart/ci-workflows/actions/runs/48971374578) passed. [Owner dispatch 48971377537, job 150622771773](https://github.com/lloydsmart/ci-workflows/actions/runs/48971377537/job/150622771773) failed on attempt 1, image `20261129.29.1`, kernel `7.0.0-1018-aws`, systemd `255.4-1ubuntu8.19`. All 18 source pins matched. The lifecycle, recovery, shfmt and snapshot controls passed. Both snapshot modes were rejected for history work.
+
+| History case | Scanner | Aggregate | Retirements |
+| --- | --- | --- | --- |
+| `clean` | passed | passed | 3 |
+| `initial` | failed | blocked | 5 |
+| `tag` | failed | blocked | 5 |
+| `rename` | failed | blocked | 5 |
+| `historical-policy` | error | blocked | 7 |
+| `tested` | failed | blocked | 4 |
+| `merge` | failed | blocked | 8 |
+| `outgoing` | failed | blocked | 5 |
+
+All eight cases reported the expected history policy and runtime digests. All 42 history receipts recorded `populated_zero`, with 84 distinct service activations and 42 distinct releases. The next terminal record was `internal_assignment=incomplete`. The log identifies no failing assertion and establishes no result for `multiple` or the later cases.
+
+Local reproduction with the merged [evaluator](../../src/core/results/evidence.ts) and the multiple-update fixture isolated a failing assertion in the [merged driver](https://github.com/lloydsmart/ci-workflows/blob/9c125ffae8a0f524ff413751adbb16a0d0d71da4/scripts/history-qualification.ts#L342-L375). It required `error` for both substitutions. Removing the outgoing tag preserves the work ID but changes scope. Both rows are malformed and the outcome is `error` with reason `malformed-report`. A retry changes the work ID. Both rows are unexpected and the outcome is `missing` with reason `missing-host`. The corrected assertions require both rejections to block without accepting coverage or findings. The local regression exercises both paths with synthetic evidence. Hosted confirmation remains outstanding.

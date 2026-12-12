@@ -272,6 +272,70 @@ export async function historyTrial(
   return { invocation, view, ordinaryInputs, authority };
 }
 
+export async function checkHistorySubstitutions(
+  root: string,
+  { invocation, view, authority }: Awaited<ReturnType<typeof historyTrial>>,
+  attempt: string,
+  delivery: ReportDelivery,
+  host: HostObservation,
+  signal: AbortSignal,
+) {
+  // Remove only the outgoing tag, keeping the force update and deletion.
+  const stripped = await captureHistory(
+    root,
+    {
+      ...authority,
+      outgoing: `${authority.outgoing?.split("\n").slice(0, 2).join("\n")}\n`,
+    },
+    signal,
+  );
+  const { run, implementation } = invocation.binding;
+  const cases = [
+    ["manifest", run, stripped],
+    ["attempt", { ...run, invocation: `${attempt}/retry` }, view],
+  ] as const;
+  return cases.map(([kind, requiredRun, required]) => {
+    const expected = establishInvocation(
+      requiredRun,
+      implementation.commit,
+      historyPolicyDigest,
+      planDigest,
+      required.digest,
+    );
+    const { work } = historyInput(expected, required);
+    const { outcomes, errors } = reconcileEvidence([work], [delivery], [host]);
+    const [row] = outcomes;
+    // A mismatched scope invalidates both rows. A different work ID leaves
+    // the retry without any matching evidence.
+    const manifest = kind === "manifest";
+    if (
+      outcomes.length !== 1 ||
+      (work.id === host.id) !== manifest ||
+      work.scopeId === host.scopeId ||
+      errors.length !== 2 ||
+      errors[0] !== (manifest ? "malformed-host" : "unexpected-host") ||
+      errors[1] !== (manifest ? "malformed-report" : "unexpected-report") ||
+      row?.outcome !== (manifest ? "error" : "missing") ||
+      row.reason !== (manifest ? "malformed-report" : "missing-host") ||
+      !row.blocking ||
+      row.host !== null ||
+      row.execution !== null ||
+      row.completion !== null ||
+      row.contract !== null ||
+      row.reportedCoverage !== null ||
+      row.hostCoverage !== null ||
+      row.coverageComplete !== null ||
+      row.findings !== null
+    ) {
+      console.error(
+        manifest ? "history_substitution=mismatch" : "stale_attempt=mismatch",
+      );
+      throw new Error("history-trial-mismatch");
+    }
+    return { kind, invocation: expected, work };
+  });
+}
+
 export async function qualifyHistory(
   platform: string,
   attempt: string,
@@ -284,8 +348,8 @@ export async function qualifyHistory(
   for (const scenario of historyScenarios) {
     const root = await mkdtemp("/tmp/ci-history-trial-");
     try {
-      const { invocation, view, ordinaryInputs, authority } =
-        await historyTrial(root, scenario, platform, attempt);
+      const trial = await historyTrial(root, scenario, platform, attempt);
+      const { invocation, view, ordinaryInputs, authority } = trial;
       const config = await readFile(join(root, ".git/config"));
       const cancel = new AbortController();
       const client: HostExchange =
@@ -340,37 +404,14 @@ export async function qualifyHistory(
       )
         throw new Error("history-evidence-incomplete");
       if (scenario === "multiple") {
-        // Real receipts from the full update stream must be unusable
-        // against the same attempt with one outgoing tag silently removed.
-        const stripped = await captureHistory(
+        await checkHistorySubstitutions(
           root,
-          {
-            ...authority,
-            outgoing: `${authority.outgoing?.split("\n").slice(0, 2).join("\n")}\n`,
-          },
+          trial,
+          attempt,
+          scanner.delivery,
+          scanner.host,
           cancel.signal,
         );
-        for (const [attemptRun, required] of [
-          [invocation.binding.run, stripped],
-          [{ ...invocation.binding.run, invocation: `${attempt}/retry` }, view],
-        ] as const) {
-          const stale = establishInvocation(
-            attemptRun,
-            platform,
-            historyPolicyDigest,
-            planDigest,
-            required.digest,
-          );
-          const rejection = reconcileEvidence(
-            [historyInput(stale, required).work],
-            [scanner.delivery],
-            [scanner.host],
-          );
-          check(
-            rejection.outcomes[0]?.outcome === "error" &&
-              rejection.errors.length > 0,
-          );
-        }
         console.log("history_substitution=blocked stale_attempt=blocked");
       }
       const repo = await GitRepository.open(root);

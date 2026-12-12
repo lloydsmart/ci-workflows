@@ -141,7 +141,7 @@ jobs:
           git -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
           digest=$(git ls-files -z -- src scripts tests .npmrc package.json package-lock.json |
             LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)
-          [[ "${digest%% *}" == df387cdb8f53439f89c29ab93d32da6e2b0f9626a5d5cc64185316cf582228ff ]]
+          [[ "${digest%% *}" == fd7e82e22263c9ce35868bce0ed0d863ee8b8b1d5fa6f6955c8b10a6114ba614 ]]
           node_root="$RUNNER_TEMP/internal-node"
           mkdir "$node_root"
           /usr/bin/curl -q --fail --silent --proto '=https' --max-time 60 --max-filesize 67108864 \
