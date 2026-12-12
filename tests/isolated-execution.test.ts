@@ -40,6 +40,44 @@ import { objectId } from "../src/core/revision.ts";
 import { makeRepository } from "./repository-fixture.ts";
 import { successfulWork } from "./results-fixture.ts";
 
+test("each attempt binds one observed kernel across all four runtime manifests and the history policy", () => {
+  // Load the real frozen manifests in a fresh process for each observation.
+  const program = `
+    import assert from "node:assert/strict";
+    import os from "node:os";
+    import { syncBuiltinESMExports } from "node:module";
+    os.release = () => process.argv[1];
+    syncBuiltinESMExports();
+    const { runtimeManifest, shfmtManifest, scannerRuntime, historyRuntime } =
+      await import("./src/adapters/execution-runtime.ts");
+    const { historyPolicy, historyPolicyDigest } = await import("./src/adapters/gitleaks-history.ts");
+    const { planDigest } = await import("./src/adapters/plan-digest.ts");
+    for (const manifest of [shfmtManifest("bash"), scannerRuntime, historyRuntime])
+      assert.equal(manifest.profile, runtimeManifest.profile);
+    assert.ok(Object.isFrozen(runtimeManifest.profile));
+    assert.equal(historyPolicy.runtime, planDigest(historyRuntime));
+    console.log(runtimeManifest.profile.kernel, historyPolicyDigest);`;
+  const observe = (kernel: string) =>
+    execFileSync(
+      process.execPath,
+      ["--input-type=module", "-e", program, kernel],
+      {
+        encoding: "utf8",
+        env: {},
+        timeout: 10_000,
+      },
+    ).trim();
+  assert.equal(
+    observe("7.0.0-1018-aws"),
+    "7.0.0-1018-aws fd6216385e0145083316fff1caacea6f3666a821543abc1a90a7c8ad8ed763d5",
+  );
+  assert.equal(
+    observe("7.0.0-1020-azure"),
+    "7.0.0-1020-azure c351e0e9ddd6b3c502dfb407e3d3225e93dfbc43fd5f76e7e3fa28fa4bef2a25",
+  );
+  assert.match(observe("7.0.0-1020-azure-other"), /^unreviewed /);
+});
+
 async function setup(t: TestContext) {
   const root = await mkdtemp("/tmp/ci-internal-test-");
   t.after(() => rm(root, { recursive: true, force: true }));

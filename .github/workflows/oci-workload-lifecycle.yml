@@ -24,24 +24,24 @@ jobs:
           fi
           if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${RUNNER_ARCH:-}" != X64 ||
                 "${RUNNER_OS:-}" != Linux || "${ImageOS:-}" != ubuntu24 ||
-                ! "${ImageVersion:-}" =~ ^[A-Za-z0-9._-]{1,64}$ ||
+                "${ImageVersion:-}" != 20261129.29.1 ||
                 ! "$GITHUB_RUN_ID" =~ ^[0-9]{1,24}$ || ! "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]{1,10}$ ]]; then
             echo 'runner_identity=unavailable'
             exit 1
           fi
           printf 'workflow_sha=%s\nrun_id=%s\nattempt=%s\nimage=%s\nimage_version=%s\n' \
             "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ImageOS" "$ImageVersion"
-          printf 'kernel=%s\n' "$(/usr/bin/uname -r)"
-          case "$(/usr/bin/uname -r)" in
-            7.0.0-1018-aws|7.0.0-1020-azure) ;;
-            *) echo 'runner_kernel=unreviewed'; exit 1 ;;
-          esac
-          manager=$(/usr/bin/systemctl --system show --property=Version --value)
-          if [[ "$manager" != 255.4-1ubuntu8.19 ]]; then
+          if ! kernel=$(/usr/bin/uname -r 2>/dev/null) ||
+             [[ "$kernel" != 7.0.0-1018-aws && "$kernel" != 7.0.0-1020-azure ]]; then
+            echo 'runner_kernel=unreviewed'
+            exit 1
+          fi
+          if ! manager=$(/usr/bin/systemctl --system show --property=Version --value 2>/dev/null) ||
+             [[ "$manager" != 255.4-1ubuntu8.19 ]]; then
             echo 'system_manager=unreviewed'
             exit 1
           fi
-          echo 'system_manager=255.4-1ubuntu8.19'
+          printf 'kernel=%s\nsystem_manager=%s\n' "$kernel" "$manager"
           probe_dir=$(mktemp -d "$RUNNER_TEMP/oci-lifecycle.XXXXXXXX")
           trap 'rm -f -- "$probe_dir"/*.py && rmdir -- "$probe_dir"' EXIT
           cd "$probe_dir"
@@ -78,7 +78,7 @@ jobs:
           fetch_probe oci_shfmt.py dc0578fb1d0c11cefe732d39a22f3f431c0fc424014122564707917919d965bf
           fetch_probe oci_gitleaks.py 6db308bc91769e0f99cf754037153c65e4c3aac46e6ce35e77f50941d33ca571
           fetch_probe oci_scanner_witness.py c5a8bb2a265d022f7378c83e13c3d2d5bc7ef2dfc0d2582f38d16c62d65ec1c8
-          fetch_probe oci_internal_prepare.py ec9fa4b98d613ce17ac070cdb6d6ce1c29555658b47fce655033ae712e286304
+          fetch_probe oci_internal_prepare.py 98069c6ef0b902978dced6d1b853893e14246e430ead4ee536020b96c2dbed3f
           # Only the workflow supplies names and pins. Root receives source bytes on stdin.
           cd /
           stream_sources() {
@@ -129,10 +129,15 @@ jobs:
               sys.exit("trusted_staging=failed")
           ' "${pins[@]}" | /usr/bin/cat
 
-          # Same disposable VM and verified preparation, now driven by the
-          # unprivileged TypeScript coordinator. Only the AWS profile is admitted.
+          # Require the same reviewed profile after lifecycle and recovery.
           cd "$RUNNER_TEMP"
-          [[ "$ImageVersion" == 20261129.29.1 && "$(/usr/bin/uname -r)" == 7.0.0-1018-aws ]]
+          if ! current_kernel=$(/usr/bin/uname -r 2>/dev/null) ||
+             ! current_manager=$(/usr/bin/systemctl --system show --property=Version --value 2>/dev/null) ||
+             [[ "$current_kernel" != "$kernel" || "$current_manager" != "$manager" ]]; then
+            echo 'internal_profile=refused'
+            exit 1
+          fi
+          echo 'internal_profile=admitted'
           mkdir internal-coordinator
           cd internal-coordinator
           git init --quiet
@@ -141,7 +146,7 @@ jobs:
           git -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
           digest=$(git ls-files -z -- src scripts tests .npmrc package.json package-lock.json |
             LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)
-          [[ "${digest%% *}" == fd7e82e22263c9ce35868bce0ed0d863ee8b8b1d5fa6f6955c8b10a6114ba614 ]]
+          [[ "${digest%% *}" == 3334f48080c7e4f58df416c9b3ffd0c9c0af25a020803c854421d048b979aca1 ]]
           node_root="$RUNNER_TEMP/internal-node"
           mkdir "$node_root"
           /usr/bin/curl -q --fail --silent --proto '=https' --max-time 60 --max-filesize 67108864 \
@@ -150,4 +155,4 @@ jobs:
           tar -xJf "$node_root/node.tar.xz" -C "$node_root" --strip-components=1
           export PATH="$node_root/bin:/usr/bin:/bin"
           npm ci --ignore-scripts --no-audit --no-fund
-          node scripts/internal-assignment.ts
+          node scripts/internal-assignment.ts "$kernel" "$manager"

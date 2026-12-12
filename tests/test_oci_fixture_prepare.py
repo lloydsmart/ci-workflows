@@ -24,8 +24,12 @@ STEP = textwrap.dedent(WORKFLOW.split("        run: |\n", 1)[1])
 
 class Dispatch(unittest.TestCase):
     def test_only_owner_dispatch_on_the_reviewed_platform_reaches_fetch(self):
-        guard = STEP.split("probe_dir=", 1)[0].replace("$(/usr/bin/uname -r)", "$FIXTURE_KERNEL")
-        guard = guard.replace("$(/usr/bin/systemctl --system show --property=Version --value)", "$FIXTURE_MANAGER")
+        # Exercise both guards, omitting all network and privileged work.
+        guard = STEP.split("probe_dir=", 1)[0]
+        guard += 'FIXTURE_KERNEL=${LATER_KERNEL-$FIXTURE_KERNEL}\nFIXTURE_MANAGER=${LATER_MANAGER-$FIXTURE_MANAGER}\n'
+        guard += STEP.split('cd "$RUNNER_TEMP"\n', 1)[1].split("mkdir internal-coordinator", 1)[0]
+        guard = guard.replace("/usr/bin/uname -r", 'printf %s "$FIXTURE_KERNEL"')
+        guard = guard.replace("/usr/bin/systemctl --system show --property=Version --value", 'printf %s "$FIXTURE_MANAGER"')
         sha = "a" * 40
         environment = dict(GITHUB_REPOSITORY="lloydsmart/ci-workflows", GITHUB_REF="refs/heads/main",
                            GITHUB_ACTOR="lloydsmart", GITHUB_TRIGGERING_ACTOR="lloydsmart",
@@ -34,11 +38,29 @@ class Dispatch(unittest.TestCase):
                            RUNNER_OS="Linux", RUNNER_ARCH="X64", RUNNER_ENVIRONMENT="github-hosted",
                            ImageOS="ubuntu24", ImageVersion="20261129.29.1", GITHUB_RUN_ID="1",
                            GITHUB_RUN_ATTEMPT="1", FIXTURE_KERNEL="7.0.0-1018-aws", FIXTURE_MANAGER="255.4-1ubuntu8.19")
-        for field in (None, *environment):
+        def run(**changes):
+            return subprocess.run(["/bin/bash", "-c", guard], env={**environment, **changes},
+                                  capture_output=True, text=True)
+
+        for field in environment:
             with self.subTest(field=field):
-                env = environment if field is None else {**environment, field: "!"}
-                result = subprocess.run(["/bin/bash", "-c", guard], env=env, capture_output=True)
-                self.assertEqual(result.returncode, int(field is not None))
+                self.assertEqual(run(**{field: "!"}).returncode, 1)
+        for kernel in ("7.0.0-1018-aws", "7.0.0-1020-azure"):
+            result = run(FIXTURE_KERNEL=kernel)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn(f"kernel={kernel}\nsystem_manager=255.4-1ubuntu8.19\ninternal_profile=admitted\n", result.stdout)
+        for field, value, reason in (
+                ("ImageVersion", "20261129.29.2", "runner_identity=unavailable"),
+                ("FIXTURE_KERNEL", "7.0.0-1020-azure-extra", "runner_kernel=unreviewed"),
+                ("FIXTURE_MANAGER", "255.4-1ubuntu8.20", "system_manager=unreviewed"),
+                ("LATER_KERNEL", "7.0.0-1020-azure", "internal_profile=refused"),
+                ("LATER_MANAGER", "unexpected", "internal_profile=refused")):
+            with self.subTest(field=field):
+                result = run(**{field: value})
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout.splitlines()[-1], reason)
+                self.assertNotIn(value, result.stdout + result.stderr)
+        self.assertIn('node scripts/internal-assignment.ts "$kernel" "$manager"', STEP)
         self.assertIn("on: workflow_dispatch\n", WORKFLOW)
         self.assertIn("permissions: {}\n", WORKFLOW)
         self.assertNotIn("uses:", WORKFLOW)

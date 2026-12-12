@@ -52,7 +52,8 @@ Under the original shfmt profile the stdlib scanner returned 0 and logged a perm
 | Scanner payload filter | `8af6d91e3265486f8256deb34038c854d621e2bb53b4f0fff785679c56c7cb5b` |
 | Scanner observation helper ELF | `c0e0bcd329eb59761309577d4d54a7097a7451b66a7687b10c5f83363e5ac266` |
 | Local cumulative-filter trial | `d10618b2b9707c6e338bce96cb6afa91dbb2521d2e127156428b1774517b23d0` |
-| Qualified crun scanner runtime | `85c29590270900b74964ce6c213d4cb11b41e5043824752bc385b0e33eeb5b8f` |
+| Qualified AWS crun scanner runtime | `85c29590270900b74964ce6c213d4cb11b41e5043824752bc385b0e33eeb5b8f` |
+| [Azure candidate](internal-execution.md#host-profiles-for-the-synthetic-experiment) crun scanner runtime | `1a7ef371c2fd76a2e213a1e868b0a5473c6fcafbe9669e2c05fb469ad137249d` |
 
 The scanner OCI configuration replaces the generic openat and getdents64 allowances with exact argument comparisons. Payload openat flags are 0, 0x80000 or 0x90000. Gate preparation additionally uses 0xa0000 and 0xb0000 for no-follow opens. The OCI enumerations accept count 8192, or fd 4 and count 512 for the gate’s own descriptor check. After fork, the scanner helper stacks the final Go policy. The only added payload permissions are openat flags 0x90000 and getdents64 with count exactly 8192. The latter and ordinary read use SECCOMP_RET_TRACE. The supervisor resumes the permitted calls under ptrace and observes matching syscall exits. The final filter omits the helper-only alternatives. Writable opens, executable anonymous mappings, mprotect and non-zero signalling remain denied. The shared filter compiler produces the original shfmt helper bytes. [Profile](../../scripts/oci_gitleaks.py) · [Assembly](../../scripts/oci-trusted-gate.S) · [Cumulative denial tests](../../tests/test_oci_fixture_scanner.py)
 
