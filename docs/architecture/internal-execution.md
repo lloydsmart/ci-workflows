@@ -1,5 +1,7 @@
 # Internal isolated execution
 
+**Frozen behavioural reference.** The [PR #27 result](#pr-27-hosted-completion) closes Python-specific qualification. The records below describe the experiment. [ADR-0012](../adr/0012-typescript-and-rust.md) transfers remaining requirements to the replacement backend. Production execution remains unavailable.
+
 The owner accepted ADR-0011 after PR #21 and authorised one internal integration on the demonstrated hosted Linux x64 profile. The controlled repository is `fixture/input-probe`. A static platform executable opens `inputs/docs/sample.md`, checks that the first available descriptor is 3, closes it and writes one distinguishable byte per stream. Its reviewed synthetic contract exercises the existing file-scoped planning and result schemas. The production catalogue contains no executable invocation. [ADR-0011](../adr/0011-execution-isolation.md) · [Qualification](oci-independent-recovery.md#pr-21-hosted-completion) · [Probe assembly](../../scripts/isolated-input-probe.S)
 
 ## Preparation and selection
@@ -39,7 +41,7 @@ The [fixed workflow](../../.github/workflows/oci-workload-lifecycle.yml) accepts
 | Kernel | Evidence for this profile |
 | --- | --- |
 | `7.0.0-1018-aws` | Owner accepted the probe, [shfmt](shell-format.md#pr-23-hosted-completion) and [snapshot scanning](gitleaks-snapshot.md#pr-24-hosted-completion). [History evidence](gitleaks-history.md#pr-25-partial-hosted-evidence) is partial. |
-| `7.0.0-1020-azure` | [Lifecycle and recovery observed](#azure-attempts-after-pr-26). Candidate for internal qualification. No internal assignment, formatter, scanner or aggregate result from these attempts. |
+| `7.0.0-1020-azure` | The [PR #26 attempts](#azure-attempts-after-pr-26) stopped before internal admission. [PR #27](#pr-27-hosted-completion) qualified the probe, formatter, snapshot and history cases on this exact synthetic profile. |
 
 The workflow logs the revision, [run ID and attempt](https://docs.github.com/en/actions/reference/workflows-and-actions/variables), image, exact kernel and manager. It checks the profile before fetching sources and requires the same live kernel and manager after teardown. A failed recheck emits `internal_profile=refused`. The `internal_profile=admitted` result permits the coordinator trial only.
 
@@ -59,4 +61,19 @@ The existing [runtime manifest](../../src/adapters/execution-runtime.ts) binds o
 
 The [PR #25 AWS job](https://github.com/lloydsmart/ci-workflows/actions/runs/48971377537/job/150622771773) used the same 18 pins. On both profiles the packaged crun checks, effective boundaries, format controls, all 20 supervision cases, sibling recovery, holder refusal and canary passed. All [seven faults](oci-independent-recovery.md#pr-21-hosted-completion) had matching triggers and manager dispositions. Each holder observed a live workload after transition, `populated_zero` and original retirement. Each Azure job then exited 1 at the [AWS-only assertion](https://github.com/lloydsmart/ci-workflows/blob/6485a4d8df8ba7821bbaea241a2460c1d5435d70/.github/workflows/oci-workload-lifecycle.yml#L132-L135), before coordinator setup.
 
-The AWS restriction was in admission and manifest identity. The [registry verifier](../../scripts/oci_fixture_formats.py) already checks both [reviewed kernels](isolation-executable-formats.md) and the same live objects. The service uses the same x86-64 ABI, crun and AppArmor checks, private mounts and namespaces, delegated cgroups, cumulative seccomp filters and independent holder on both. Azure still needs a complete hosted trial of the mounted assignments, Go workloads under those filters, per-thread reads and directory enumeration, resource limits, cancellation, retirement and [history gates](gitleaks-history.md#evidence-boundaries). Production remains closed.
+The AWS restriction was in admission and manifest identity. The [registry verifier](../../scripts/oci_fixture_formats.py) already checks both [reviewed kernels](isolation-executable-formats.md) and the same live objects. The service uses the same x86-64 ABI, crun and AppArmor checks, private mounts and namespaces, delegated cgroups, cumulative seccomp filters and independent holder on both. At PR #26 Azure still needed a complete hosted trial of the mounted assignments, Go workloads under those filters, per-thread reads and directory enumeration, resource limits, cancellation, retirement and [history gates](gitleaks-history.md#evidence-boundaries).
+
+## PR #27 hosted completion
+
+The owner accepted [PR #27](https://github.com/lloydsmart/ci-workflows/pull/27) at merge revision [`018b6b58eac7d847a6ee1b46a52d43f232638681`](https://github.com/lloydsmart/ci-workflows/commit/018b6b58eac7d847a6ee1b46a52d43f232638681) as the final experimental Python baseline. On 12 December 2026 the owner-dispatched **OCI workload lifecycle** [run 48992509289](https://github.com/lloydsmart/ci-workflows/actions/runs/48992509289), attempt 1, [fixture job 150690076370](https://github.com/lloydsmart/ci-workflows/actions/runs/48992509289/job/150690076370) succeeded on `ubuntu24` image `20261129.29.1`, kernel `7.0.0-1020-azure`, system manager `255.4-1ubuntu8.19`. [Post-merge Bootstrap CI](https://github.com/lloydsmart/ci-workflows/actions/runs/48992505719) passed separately.
+
+The logged workflow SHA matches the merge. All 18 logged source SHA-256 values match the [workflow pins](https://github.com/lloydsmart/ci-workflows/blob/018b6b58eac7d847a6ee1b46a52d43f232638681/.github/workflows/oci-workload-lifecycle.yml) and corresponding source files. Recomputing the coordinator manifest at that revision gives `3334f48080c7e4f58df416c9b3ffd0c9c0af25a020803c854421d048b979aca1`, the workflow's required digest.
+
+| Control | Evidence from this job |
+| --- | --- |
+| Isolation and recovery | Lifecycle, 20 supervision cases, sibling recovery, refusal without a holder, canary and teardown passed. All [seven live faults](oci-independent-recovery.md#pr-21-hosted-completion) recorded the expected manager disposition, live target after transition, original emptiness and retirement. |
+| Internal assignment and [shfmt](shell-format.md#pr-23-hosted-completion) | Profile admitted on the same Azure kernel. The probe passed. All six formatter cases had the expected disposition and retirement. Withdrawal was confirmed. The missing scanner blocked these aggregates as required. |
+| [Snapshot scanning](gitleaks-snapshot.md#pr-24-hosted-completion) | Standalone refusal and verified stdlib acquisition and restore were confirmed. Staged, unchanged working-tree and empty cases passed the combined gate. Findings, formatting failure, incomplete coverage, planning failure and output exhaustion blocked. Withdrawal was confirmed. The 17 receipts recorded `populated_zero` with 34 distinct service activations and 17 distinct releases. |
+| [History and outgoing updates](gitleaks-history.md#pr-27-hosted-completion) | All 14 scenarios completed with their expected dispositions, including the corrected substitution and retry checks. |
+
+This result qualifies controlled synthetic inputs on the recorded Azure profile only. The partial AWS history result stands. Neither profile establishes production readiness, local support, authenticated cross-job evidence, consumer coverage or safety of shared execution sessions. Preserve this record and [qualify the replacement](redevelopment-qualification.md) against the requirements.

@@ -2,11 +2,13 @@
 
 The Phase 2C registry declares the ten capability identities below. Each names a check with its own applicability and impact contract. Even when two capabilities share a candidate tool, they can have different scopes and policy. Phase 3B provisions two candidate tools. Upstream suitability for each invocation and consumer verification require later integration. [Platform tool catalogue](architecture/tool-catalogue.md) [Module registry and impact](architecture/module-registry-and-impact.md) · [Module decision](adr/0005-capability-modules.md)
 
+The [reset](roadmap.md#implementation-phases) defers further validator expansion. The qualified examples below belong to the frozen synthetic experiment. All ten production modules remain declarations.
+
 ## v0.1.0 candidates
 
 | Module | Candidate tool | What the first consumer needs from the check |
 | --- | --- | --- |
-| `secrets.scan` | Gitleaks | [PR #24](architecture/gitleaks-snapshot.md#pr-24-hosted-completion) qualified the stdlib scanner, original retirement and combined aggregate on staged and working-tree fixtures, including an empty snapshot. [Full history and outgoing updates](architecture/gitleaks-history.md) await separate hosted qualification. |
+| `secrets.scan` | Gitleaks | [PR #24](architecture/gitleaks-snapshot.md#pr-24-hosted-completion) qualified the stdlib scanner, original retirement and combined aggregate on staged and working-tree fixtures, including an empty snapshot. [PR #27](architecture/gitleaks-history.md#pr-27-hosted-completion) completed synthetic full-history and outgoing qualification on Azure. |
 | `markdown.lint` | markdownlint-cli2 | Check Markdown using a reviewed invocation that controls config discovery, custom rules and plugins. |
 | `yaml.lint` | yamllint | Check YAML syntax and lint policy even when a file also has a more specific validation contract. |
 | `actions.lint` | actionlint | Check workflow structure and expressions as repository data. |

@@ -2,6 +2,8 @@
 
 **Accepted** · 2026-12-10 · Owner decision after PR #21
 
+[ADR-0012](0012-typescript-and-rust.md) freezes the experimental implementation and retains this isolation decision. [ADR-0013](0013-execution-sessions.md) adds requirements for any future sharing of preparation and recovery across workloads. That change in lifetime needs separate qualification. [ADR-0014](0014-native-distribution.md) preserves exact host admission pending further evidence.
+
 ## Context
 
 Phase 3A could bound output and exercise a controlled child, but the host could not safely target the original workload after its process-group number had been recycled. Phase 3B merged through PR #10. It transfers verified private files and leaves runtime identity open. The host now needs a way to confine the exact inputs and executable, account for descendants after leader exit, and establish completion independently of the validator. [Process execution](../architecture/process-execution.md) · [Verified provisioning](../architecture/tool-provisioning.md)

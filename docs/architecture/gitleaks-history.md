@@ -1,12 +1,12 @@
 # Phase 4.2b committed history and outgoing updates
 
-The owner authorised a controlled synthetic trial after [PR #24](gitleaks-snapshot.md#pr-24-hosted-completion). The trusted host builds the verified history and delivers one exact added hunk per isolated scanner process. Git stays outside the payload. The [owner-dispatched experiment](../../.github/workflows/oci-workload-lifecycle.yml) produced [partial hosted evidence](#pr-25-partial-hosted-evidence). **Phase 4.2b qualification remains incomplete.** Production admission, public hooks, consumer runs and authenticated remote acquisition remain closed.
+The owner authorised a controlled synthetic trial after [PR #24](gitleaks-snapshot.md#pr-24-hosted-completion). The trusted host builds the verified history and delivers one exact added hunk per isolated scanner process. Git stays outside the payload. The [owner-dispatched experiment](../../.github/workflows/oci-workload-lifecycle.yml) produced [partial AWS evidence](#pr-25-partial-hosted-evidence) and [completed synthetic qualification on Azure](#pr-27-hosted-completion). This implementation is frozen. [ADR-0015](../adr/0015-scanner-coverage.md) carries its coverage requirements forward. Production admission, public hooks, consumer runs and authenticated remote acquisition remain closed.
 
 ## Authority and closure
 
 The [fixture builder](../../scripts/history-qualification.ts) records the repository, tested commit and tree, every direct branch, tag and remote-tracking ref it creates, and the complete outgoing stream independently of discovery. It detaches HEAD and supplies its identity separately. The [adapter](../../src/adapters/git-history.ts) compares the exact sorted names and object IDs against the checkout twice. Unknown namespaces, symbolic aliases, invalid or duplicate names, changed HEAD, changed index, changed authority and mismatched refs fail capture. The host must keep its administrative files stable during capture. Two observations cannot exclude a change reversed between them.
 
-This authority describes the complete **synthetic** repository. An enumeration of a checkout, even with full fetch depth, cannot establish the remote inventory. Phase 5 needs authenticated repository, inventory and update boundaries with a freshness guarantee. An existing single-branch checkout supplies no such evidence. [History obligations](execution-isolation-capabilities.md#independent-secret-scanning)
+This authority describes the complete **synthetic** repository. An enumeration of a checkout, even with full fetch depth, cannot establish the remote inventory. Phase B must design authenticated, fresh repository, inventory and update boundaries before Phase G integration. An existing single-branch checkout supplies no such evidence. [History obligations](execution-isolation-capabilities.md#independent-secret-scanning)
 
 The internal `pre-push` event identifies a committed candidate and uses operator-pinned policy. It permits full planning only and supplies no project-code opt-in. The input follows [Git's pre-push records](https://git-scm.com/docs/githooks#_pre_push). The local side must be an exact known ref, HEAD, or a full object ID equal to its tip. Each branch or tag destination occurs once. A zero old ID means creation. An old non-zero ID is evidence about the destination, never a traversal cut-off. Force updates therefore include the entire new ancestry. Only `(delete)` with a zero local ID and a non-zero old ID denotes deletion. Deletions remain in the binding and contribute no new root. Missing or malformed updates cannot supply pre-push evidence. There is no hook or CLI change.
 
@@ -35,8 +35,8 @@ For text, the source calls [Raw on added lines](https://github.com/gitleaks/go-g
 | [GHCR 8.30.1 stdlib tool set](gitleaks-snapshot.md#published-stdlib-image) | `94d2e9e6197db42671391492c14cfe861ed0bacdcc3280163eab0d94afa16162` |
 | AWS [history policy](../../src/adapters/gitleaks-history.ts) | `fd6216385e0145083316fff1caacea6f3666a821543abc1a90a7c8ad8ed763d5` |
 | AWS [history runtime](../../src/adapters/execution-runtime.ts) | `ee72882ba1de15cf687a1b94875d4f9565569f508ed71f56528ec982fc7eff44` |
-| Azure candidate history policy | `c351e0e9ddd6b3c502dfb407e3d3225e93dfbc43fd5f76e7e3fa28fa4bef2a25` |
-| Azure candidate history runtime | `be9c2200d9ffb0b9aa9aa64d54de9b759b196ca1f135350be8ee1c35c4a1a6e9` |
+| Azure history policy | `c351e0e9ddd6b3c502dfb407e3d3225e93dfbc43fd5f76e7e3fa28fa4bef2a25` |
+| Azure history runtime | `be9c2200d9ffb0b9aa9aa64d54de9b759b196ca1f135350be8ee1c35c4a1a6e9` |
 | PR #25 coordinator source manifest | `df387cdb8f53439f89c29ab93d32da6e2b0f9626a5d5cc64185316cf582228ff` |
 | PR #26 coordinator source manifest with corrected assertions | `fd7e82e22263c9ce35868bce0ed0d863ee8b8b1d5fa6f6955c8b10a6114ba614` |
 | Coordinator source manifest for both profiles | `3334f48080c7e4f58df416c9b3ffd0c9c0af25a020803c854421d048b979aca1` |
@@ -63,7 +63,7 @@ The [local graph tests](../../tests/git-history.test.ts) exercise both storage f
 
 Clean and equal-tree histories scanned cleanly. A detector-shaped commit message alone did not trigger a finding. The initial-only, annotated-tag, renamed path, detached tested, outgoing branch and multiple-update cases each yielded one finding. The merge resolution yielded two. The historical policy case retained the finding but lost coverage on the globally excluded TOML. A skipped ordinary file also left coverage incomplete. Invalid ordinary policy did not suppress scanning. The compared push used two distinct equal-tree commits, an independently built baseline context, no fallback and zero ordinary tasks. The ordinary-user controls withheld scanner service evidence and the local gate blocked.
 
-The [hosted driver](../../scripts/history-qualification.ts) requires all 14 scenarios in one owner dispatch on a [reviewed profile](internal-execution.md#host-profiles-for-the-synthetic-experiment), after lifecycle, recovery, internal assignment, formatter and snapshot controls. Both the complete-history aggregate and the genuinely empty committed comparison must pass. Require all negative dispositions, rejection of both snapshot modes, the substituted outgoing manifest and the stale attempt, cancellation before release and independent original retirement. [The three Azure attempts after PR #26](internal-execution.md#azure-attempts-after-pr-26) stopped before the coordinator. Hosted history qualification remains outstanding on both profiles. No consumer coverage is claimed.
+The [hosted driver](../../scripts/history-qualification.ts) requires all 14 scenarios in one owner dispatch on a [reviewed profile](internal-execution.md#host-profiles-for-the-synthetic-experiment), after lifecycle, recovery, internal assignment, formatter and snapshot controls. Both the complete-history aggregate and the genuinely empty committed comparison must pass. Require all negative dispositions, rejection of both snapshot modes, the substituted outgoing manifest and the stale attempt, cancellation before release and independent original retirement. [The three Azure attempts after PR #26](internal-execution.md#azure-attempts-after-pr-26) stopped before the coordinator. The subsequent Azure result applies only to the synthetic trial. No consumer coverage is claimed.
 
 ## PR #25 partial hosted evidence
 
@@ -82,4 +82,18 @@ The [hosted driver](../../scripts/history-qualification.ts) requires all 14 scen
 
 All eight cases reported the expected history policy and runtime digests. All 42 history receipts recorded `populated_zero`, with 84 distinct service activations and 42 distinct releases. The next terminal record was `internal_assignment=incomplete`. The log identifies no failing assertion and establishes no result for `multiple` or the later cases.
 
-Local reproduction with the merged [evaluator](../../src/core/results/evidence.ts) and the multiple-update fixture isolated a failing assertion in the [merged driver](https://github.com/lloydsmart/ci-workflows/blob/9c125ffae8a0f524ff413751adbb16a0d0d71da4/scripts/history-qualification.ts#L342-L375). It required `error` for both substitutions. Removing the outgoing tag preserves the work ID but changes scope. Both rows are malformed and the outcome is `error` with reason `malformed-report`. A retry changes the work ID. Both rows are unexpected and the outcome is `missing` with reason `missing-host`. The corrected assertions require both rejections to block without accepting coverage or findings. The local regression exercises both paths with synthetic evidence. Hosted confirmation remains outstanding.
+Local reproduction with the merged [evaluator](../../src/core/results/evidence.ts) and the multiple-update fixture isolated a failing assertion in the [merged driver](https://github.com/lloydsmart/ci-workflows/blob/9c125ffae8a0f524ff413751adbb16a0d0d71da4/scripts/history-qualification.ts#L342-L375). It required `error` for both substitutions. Removing the outgoing tag preserves the work ID but changes scope. Both rows are malformed and the outcome is `error` with reason `malformed-report`. A retry changes the work ID. Both rows are unexpected and the outcome is `missing` with reason `missing-host`. The corrected assertions require both rejections to block without accepting coverage or findings. The local regression exercises both paths with synthetic evidence. The Azure job below confirmed both rejections.
+
+## PR #27 hosted completion
+
+[Run 48992509289, job 150690076370](https://github.com/lloydsmart/ci-workflows/actions/runs/48992509289/job/150690076370) completed the [14-scenario driver](https://github.com/lloydsmart/ci-workflows/blob/018b6b58eac7d847a6ee1b46a52d43f232638681/scripts/history-qualification.ts) in one attempt on the [final Azure baseline](internal-execution.md#pr-27-hosted-completion). Both snapshot modes were rejected as history evidence. The log contains 13 `history_case` records and a separate cancellation record for `withdraw`.
+
+| Scenarios | Scanner | Aggregate |
+| --- | --- | --- |
+| `clean`, `compared` | Passed | Passed, including a genuine empty comparison with no ordinary tasks |
+| `initial`, `tag`, `rename`, `tested`, `merge`, `outgoing`, `multiple` | Failed with findings | Blocked |
+| `historical-policy`, `incomplete`, `output-limit` | Error | Blocked |
+| `planning` | Passed independently | Blocked on planning failure |
+| `withdraw` | Release withheld, retirement confirmed | No scanner delivery or host result |
+
+All 13 result rows match the Azure policy and runtime digests above. Their retirement counts reconcile to 59 `history_original=populated_zero` records, 118 distinct service activations and 59 distinct releases. The multiple-update case recorded `history_substitution=blocked stale_attempt=blocked`. The cancellation record is separate from those 59 receipts. AWS history evidence remains partial. Remaining qualification transfers to the replacement backend.

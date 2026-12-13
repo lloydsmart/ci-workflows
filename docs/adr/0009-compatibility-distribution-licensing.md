@@ -2,6 +2,8 @@
 
 **Accepted** · 2026-12-09
 
+[ADR-0014](0014-native-distribution.md) extends these release obligations to native artefacts and distinguishes host admission from release identity.
+
 ## Context
 
 Consumers will run centrally maintained code in their CI. A silent validator upgrade or new required check can block a previously passing change even when the caller and configuration syntax are identical.

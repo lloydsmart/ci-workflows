@@ -2,6 +2,12 @@
 
 Phase 1 supports development on Node.js 24. The reproducible Linux x64 setup uses Node.js 24.24.0 and its bundled npm 11.21.3. GitHub selects the patch version of its native `node24` action runtime. The two entry points use only the informational operation `about`. [Node.js release archive](https://nodejs.org/dist/v24.24.0/) · [GitHub action runtime reference](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax#runsusing-for-javascript-actions)
 
+## Redevelopment boundaries
+
+The [PR #27 experiment](architecture/internal-execution.md#pr-27-hosted-completion) is frozen. Keep existing scripts, workflow descriptions and recorded results as behavioural references. Do not extend or requalify the Python backend, use it as a fallback or add validators during the reset. Production execution remains unavailable. [Phase B](architecture/redevelopment-qualification.md#first-phase-b-task) starts with contract design, synthetic tests and measurement under separate authorisation. Bring mechanisms and results to the owner before adoption.
+
+The layout and commands below describe the existing development foundation. No Rust toolchain or native distribution has been introduced. Keep host details outside the strict TypeScript core. The [distribution decision](adr/0014-native-distribution.md) extends source review to precompiled native artefacts in the same immutable signed release. After replacement qualification, [Phase F](roadmap.md#implementation-phases) removes first-party executable Python dependencies, including test and workflow tooling. Consumer Python support and reviewed upstream Python runtimes remain in scope.
+
 ## Install and check
 
 From the repository root, select the version in [.nvmrc](../.nvmrc). With nvm, run `nvm install` and `nvm use`. Confirm `node --version` and `npm --version` before running the checks.

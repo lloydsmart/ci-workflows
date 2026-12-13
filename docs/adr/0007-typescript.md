@@ -2,6 +2,8 @@
 
 **Accepted** · 2026-12-09
 
+[ADR-0012](0012-typescript-and-rust.md) retains the portable TypeScript core and adds a separate Rust execution backend. [ADR-0014](0014-native-distribution.md) extends bundle verification to the complete release.
+
 ## Context
 
 The CLI and GitHub Actions must agree on scope, policy and results. Installing a compiler and the platform's dependency tree in each consumer would add a second build environment to every run.
