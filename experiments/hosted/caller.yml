@@ -1,0 +1,12 @@
+name: B2 caller
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  trial:
+    permissions:
+      actions: read
+    # Installation sentinel. Replace the repository and the entire SHA after review.
+    uses: example-owner/b2-platform/.github/workflows/trial.yml@0000000000000000000000000000000000000000

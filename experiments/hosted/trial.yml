@@ -1,0 +1,134 @@
+name: B2 protected trial
+on:
+  workflow_call:
+
+permissions: {}
+
+env:
+  TRIAL: ${{ vars.B2_AUTHORITY }}
+  CALLER: ${{ github.workflow_ref }}
+  CALLER_SHA: ${{ github.workflow_sha }}
+  REPOSITORY_ID: ${{ github.repository_id }}
+  OWNER_ID: ${{ github.repository_owner_id }}
+  EVENT: ${{ github.event_name }}
+  TESTED: ${{ github.sha }}
+  RUN_ID: ${{ github.run_id }}
+  ATTEMPT: ${{ github.run_attempt }}
+
+jobs:
+
+  planner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    outputs: &publication
+      route: ${{ format('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}', github.repository_id, github.run_id, github.run_attempt, job.check_run_id, job.workflow_repository, job.workflow_file_path, job.workflow_sha, job.workflow_ref) }}
+      report: ${{ steps.publish.outputs.report }}
+    steps:
+      - id: publish
+        uses: $/experiments/hosted/action
+        env:
+          ROLE: planner
+          JOB_KEY: ${{ github.job }}
+          CHECK: ${{ job.check_run_id }}
+          DEFINER: ${{ job.workflow_repository }}
+          FILE: ${{ job.workflow_file_path }}
+          RELEASE: ${{ job.workflow_sha }}
+          DEFINITION: ${{ job.workflow_ref }}
+
+  scanner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    outputs: *publication
+    steps:
+      - id: publish
+        uses: $/experiments/hosted/action
+        env:
+          ROLE: scanner
+          JOB_KEY: ${{ github.job }}
+          CHECK: ${{ job.check_run_id }}
+          DEFINER: ${{ job.workflow_repository }}
+          FILE: ${{ job.workflow_file_path }}
+          RELEASE: ${{ job.workflow_sha }}
+          DEFINITION: ${{ job.workflow_ref }}
+
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    needs: [planner]
+    if: ${{ !cancelled() }}
+    permissions:
+      actions: read
+    outputs: *publication
+    steps:
+      - id: publish
+        uses: $/experiments/hosted/action
+        env:
+          ROLE: static
+          JOB_KEY: ${{ github.job }}
+          CHECK: ${{ job.check_run_id }}
+          DEFINER: ${{ job.workflow_repository }}
+          FILE: ${{ job.workflow_file_path }}
+          RELEASE: ${{ job.workflow_sha }}
+          DEFINITION: ${{ job.workflow_ref }}
+          READ_TOKEN: ${{ github.token }}
+          PLANNER_RESULT: ${{ needs.planner.result }}
+          PLANNER_ROUTE: ${{ needs.planner.outputs.route }}
+          PLANNER_REPORT: ${{ needs.planner.outputs.report }}
+
+  project:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    needs: [planner]
+    if: ${{ !cancelled() }}
+    permissions:
+      actions: read
+    outputs: *publication
+    steps:
+      - id: publish
+        uses: $/experiments/hosted/action
+        env:
+          ROLE: project
+          JOB_KEY: ${{ github.job }}
+          CHECK: ${{ job.check_run_id }}
+          DEFINER: ${{ job.workflow_repository }}
+          FILE: ${{ job.workflow_file_path }}
+          RELEASE: ${{ job.workflow_sha }}
+          DEFINITION: ${{ job.workflow_ref }}
+          READ_TOKEN: ${{ github.token }}
+          PLANNER_RESULT: ${{ needs.planner.result }}
+          PLANNER_ROUTE: ${{ needs.planner.outputs.route }}
+          PLANNER_REPORT: ${{ needs.planner.outputs.report }}
+
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    needs: [planner, scanner, static, project]
+    if: ${{ !cancelled() }}
+    permissions:
+      actions: read
+    steps:
+      - id: publish
+        uses: $/experiments/hosted/action
+        env:
+          ROLE: gate
+          JOB_KEY: ${{ github.job }}
+          CHECK: ${{ job.check_run_id }}
+          DEFINER: ${{ job.workflow_repository }}
+          FILE: ${{ job.workflow_file_path }}
+          RELEASE: ${{ job.workflow_sha }}
+          DEFINITION: ${{ job.workflow_ref }}
+          READ_TOKEN: ${{ github.token }}
+          PLANNER_RESULT: ${{ needs.planner.result }}
+          PLANNER_ROUTE: ${{ needs.planner.outputs.route }}
+          PLANNER_REPORT: ${{ needs.planner.outputs.report }}
+          SCANNER_RESULT: ${{ needs.scanner.result }}
+          SCANNER_ROUTE: ${{ needs.scanner.outputs.route }}
+          SCANNER_REPORT: ${{ needs.scanner.outputs.report }}
+          STATIC_RESULT: ${{ needs.static.result }}
+          STATIC_ROUTE: ${{ needs.static.outputs.route }}
+          STATIC_REPORT: ${{ needs.static.outputs.report }}
+          PROJECT_RESULT: ${{ needs.project.result }}
+          PROJECT_ROUTE: ${{ needs.project.outputs.route }}
+          PROJECT_REPORT: ${{ needs.project.outputs.report }}

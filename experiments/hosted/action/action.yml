@@ -1,0 +1,8 @@
+name: B2 platform
+description: Fixed synthetic direct-output trial
+outputs:
+  report:
+    description: One bounded synthetic record
+runs:
+  using: node24
+  main: index.mjs
