@@ -1,6 +1,6 @@
 # Implementation and adoption roadmap
 
-**Phase A records the architectural reset. Phase B is the next engineering phase.** The [owner-approved direction](adr/0012-typescript-and-rust.md) preserves the TypeScript core and [ADR-0011 isolation](adr/0011-execution-isolation.md). Freeze the [PR #27 Python baseline](architecture/internal-execution.md#pr-27-hosted-completion). Defer further validator expansion. Production execution remains unavailable.
+**Phase B has begun with the [B.1 synthetic session model](architecture/synthetic-sessions.md).** The [owner-approved direction](adr/0012-typescript-and-rust.md) preserves the TypeScript core and [ADR-0011 isolation](adr/0011-execution-isolation.md). Freeze the [PR #27 Python baseline](architecture/internal-execution.md#pr-27-hosted-completion). Defer further validator expansion. Production execution remains unavailable.
 
 ## Implementation phases
 

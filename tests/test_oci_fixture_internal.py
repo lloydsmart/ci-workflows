@@ -120,14 +120,38 @@ os._exit(int(not expected))
             self.assertTrue(operand.read_bytes() == before)
 
     def test_hosted_coordinator_source_pin(self):
+        # The historical qualification is frozen at PR #27. Redevelopment
+        # changes must not invalidate or silently update its reviewed pin.
         root = SCRIPTS.parent
-        workflow = (root / ".github/workflows/oci-workload-lifecycle.yml").read_text()
-        files = [p.relative_to(root).as_posix() for tree in ("src", "scripts", "tests")
-                 for p in (root / tree).rglob("*") if p.is_file() and "__pycache__" not in p.parts]
-        files.extend((".npmrc", "package.json", "package-lock.json"))
-        listing = "".join(f"{hashlib.sha256((root / p).read_bytes()).hexdigest()}  {p}\n" for p in sorted(files))
-        pins = re.findall(r'\[\[ "\$\{digest%% \*\}" == ([0-9a-f]{64}) \]\]', workflow)
-        self.assertEqual(pins, [hashlib.sha256(listing.encode()).hexdigest()])
+        baseline = "018b6b58eac7d847a6ee1b46a52d43f232638681"
+        workflow_path = ".github/workflows/oci-workload-lifecycle.yml"
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "--no-replace-objects", *args],
+                cwd=root,
+                timeout=30,
+            )
+
+        historical_workflow = git("cat-file", "blob", f"{baseline}:{workflow_path}")
+        self.assertEqual((root / workflow_path).read_bytes(), historical_workflow)
+
+        files = git(
+            "ls-tree", "-r", "-z", "--name-only", baseline, "--",
+            "src", "scripts", "tests", ".npmrc", "package.json", "package-lock.json",
+        ).split(b"\0")
+        listing = bytearray()
+        for raw_path in sorted(p for p in files if p):
+            path = raw_path.decode("ascii")
+            content = git("cat-file", "blob", f"{baseline}:{path}")
+            listing.extend(hashlib.sha256(content).hexdigest().encode("ascii"))
+            listing.extend(b"  " + raw_path + b"\n")
+
+        pins = re.findall(
+            r'\[\[ "\$\{digest%% \*\}" == ([0-9a-f]{64}) \]\]',
+            historical_workflow.decode("utf-8"),
+        )
+        self.assertEqual(pins, [hashlib.sha256(listing).hexdigest()])
 
     def test_assignment_reads_the_selected_files_and_rejects_replacement(self):
         with tempfile.TemporaryDirectory() as tmp:
