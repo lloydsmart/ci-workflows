@@ -1,0 +1,5 @@
+name: B2 decoy
+description: Stop if the caller's marker is resolved
+runs:
+  using: node24
+  main: index.mjs
