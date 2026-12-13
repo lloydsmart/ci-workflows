@@ -18,9 +18,10 @@ export function snapshot(
     "new.xyz": "text\n",
     "sample.py": "text\n",
   },
+  treeDigit = "3",
 ) {
   const commit = objectId(commitDigit.repeat(40));
-  const tree = objectId("3".repeat(40));
+  const tree = objectId(treeDigit.repeat(40));
   assert.ok(commit && tree);
   const revision = { repository, commit, tree };
   const builder = new SnapshotBuilder();
