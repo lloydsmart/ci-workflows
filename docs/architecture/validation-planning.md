@@ -46,7 +46,7 @@ A task ID is `task-v1/<plan ID>/<ordinal>`, where the ordinal is its zero-based 
 
 ## Phase 2E hand-off
 
-The internal envelope is either `planned` with a plan or `planning-failed` with a bounded failure category. Both carry the unconditional required scanner expectation. An invalid identity leaves its binding and ID null. If the planner crashes before producing an envelope, the aggregate must still derive the scanner expectation from independent host inputs and record the missing plan. Phase 5 must orchestrate that independent job and establish its producer, scanner policy, coverage mode and revision evidence.
+The internal envelope is either `planned` with a plan or `planning-failed` with a bounded failure category. Both carry the unconditional required scanner expectation. An invalid identity leaves its binding and ID null. If the planner crashes before producing an envelope, the aggregate must still derive the scanner expectation from independent host inputs and record the missing plan. Design the independent job's producer, policy, coverage mode and revision evidence in Phase B. Phase G must verify them through hosted orchestration.
 
 | Planning evidence | Required treatment by the evaluator |
 | --- | --- |
@@ -60,4 +60,4 @@ The internal envelope is either `planned` with a plan or `planning-failed` with 
 | Requirements, hints and unavailable support | Each blocking declaration, blocking unmatched hint or entry in `coverage.unavailableSupport` is a separate unmet obligation, even when the task list is empty. |
 | Unknown, unsupported or unresolved observations | Preserve path, module, snapshot and reason. Each capability in an observation’s `blockingFor` is an unmet explicit coverage obligation for that path. Account separately for unresolved invocation conditions on known targets. Independent unknown files and historical observations carry no automatic failure. |
 
-Phase 2E implements this hand-off inside the trusted process. On receipt the evaluator verifies the selected planner return and canonical identities, then accounts separately for expected work, host observations, required coverage and scanning. Producer and transport authentication belong to Phase 5. [Aggregate results](aggregate-results.md) · [Execution evidence](execution-evidence.md)
+Phase 2E implements this hand-off inside the trusted process. On receipt the evaluator verifies the selected planner return and canonical identities, then accounts separately for expected work, host observations, required coverage and scanning. [Phase B](redevelopment-qualification.md#hosted-producer-authentication) must establish how to authenticate producers and transport evidence across jobs before Phase G integration. [Aggregate results](aggregate-results.md) · [Execution evidence](execution-evidence.md)

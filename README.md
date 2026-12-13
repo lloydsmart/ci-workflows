@@ -6,6 +6,8 @@ The local CLI will use the same engine for working-tree and staged-file validati
 
 ## Development status
 
+The owner accepted [PR #27](docs/architecture/internal-execution.md#pr-27-hosted-completion) as the final controlled synthetic baseline for the experimental Python backend, which is now frozen. The [Phase A design](docs/adr/0012-typescript-and-rust.md) keeps TypeScript coordination and introduces a separate Rust execution backend. [Phase B](docs/architecture/redevelopment-qualification.md) will investigate contracts and feasibility before implementation. Production execution remains unavailable.
+
 Phase 2 is complete. Phase 2E merged through PR #8. The internal evaluator reconciles the selected plan with task reports, independent host observations and the repository secret scan. Tests use synthetic execution evidence. [Aggregate results](docs/architecture/aggregate-results.md) · [Validation planning](docs/architecture/validation-planning.md)
 
 Phase 3A merged through PR #9 and Phase 3B through PR #10. The internal Linux x64 provisioner verifies pinned Gitleaks and shfmt release assets on download and cache restore. It returns private file bytes and their identities. All ten production modules remain declarations. The CLI and action expose only `about`. [Verified provisioning](docs/architecture/tool-provisioning.md) · [Live verification](docs/architecture/tool-catalogue.md) · [Process execution](docs/architecture/process-execution.md)
