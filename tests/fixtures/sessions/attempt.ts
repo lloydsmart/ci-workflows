@@ -86,6 +86,7 @@ function material(domain: SessionSpec["domain"]): Runtime {
 type Options = {
   planning?: "normal" | "missing" | "failed" | "empty" | "unsupported";
   separate?: boolean;
+  advisory?: boolean;
   capacity?: Partial<SessionSpec["capacity"]>;
   attempt?: number;
   seed?: string;
@@ -101,11 +102,22 @@ export function attempt(options: Options = {}) {
       : compared
         ? emptyComparison(files)
         : snapshot("2", files);
+  const authority = options.advisory
+    ? snapshot(
+        "6",
+        {
+          ".github/ci-workflows.yml":
+            "version: 1\ndefaults:\n  markdown.lint: {requirement: advisory}\n",
+        },
+        "7",
+      ).inputs
+    : fixture.inputs;
   const attempt = options.attempt ?? 1;
   const run = { ...fixture.run, invocation: `synthetic/42/${attempt}` };
   const inputs = {
     ...fixture.inputs,
-    provenance: { ...fixture.inputs.provenance, run },
+    trusted: authority.trusted,
+    provenance: { ...authority.provenance, run },
   };
   const entries = discoveryInventory(inputs.impact.discovery);
 

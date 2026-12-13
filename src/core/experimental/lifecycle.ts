@@ -46,6 +46,11 @@ interface WorkRecord {
   retirement: "missing" | "confirmed" | "uncertain";
 }
 
+export interface SelectionWindow {
+  readonly from: number;
+  readonly until: number;
+}
+
 // Replay only. Neither a valid trace nor its return value can launch anything.
 // Session, assignments and peer references are protected fixture inputs. A
 // message cannot enlarge this table or choose its verifier.
@@ -53,6 +58,9 @@ export function replaySession(
   model: ModelSession,
   events: readonly ModelEvent[],
   digest: PlanDigest,
+  // B.2 can withhold selection or narrow its lifetime across worker jobs.
+  // This cannot extend a reservation or replace the per-leaf checks.
+  selection?: SelectionWindow | null,
 ) {
   const { spec, peers, assignments } = model;
   const { capacity } = spec;
@@ -262,6 +270,12 @@ export function replaySession(
     const target = assignment.spec;
     const { limits } = target;
     const { held, decision } = checks;
+    if (
+      selection !== undefined &&
+      (m.type === "select" || m.type === "release") &&
+      !(selection && selection.from <= now && now < selection.until)
+    )
+      return fence("selection");
     switch (m.type) {
       case "prepare": {
         if (errors.size || active !== null || row.phase !== "pending")

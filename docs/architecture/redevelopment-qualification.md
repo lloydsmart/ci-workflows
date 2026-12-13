@@ -38,6 +38,8 @@ Loss of the final independent proof, including simultaneous observer loss, inval
 
 ## Hosted producer authentication
 
+[Phase B.2 — #30](hosted-trust.md) records the [GitHub research](github-evidence.md), [synthetic controls](hosted-trust.md#synthetic-evidence) and [proposed non-privileged trial](hosted-feasibility.md). The proposed readiness distinction needs owner review before any shared contract change. Live testing requires separate authorisation. Hosted acceptance remains closed.
+
 During B, map each claim to a trusted source outside the reporting workload and test synthetic deliveries through the gate. Document the minimum permissions and the evidence accessible to fork and same-repository runs. Where separately authorised, check the proposed hand-off with controlled jobs. Complete consumer orchestration in G. Retain [ADR-0006](../adr/0006-actions-orchestration.md), including separate jobs, least privilege, no inherited secrets, no persisted checkout credentials and no standard-validation OIDC.
 
 | Claim | Acceptance test |

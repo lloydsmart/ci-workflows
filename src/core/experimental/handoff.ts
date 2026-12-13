@@ -12,7 +12,7 @@ import {
 import { evaluateAggregate } from "../results/index.ts";
 import { checkAssignments, type ModelAttempt } from "./expectations.ts";
 import { reviewedExit, agreesWithExit } from "./validator.ts";
-import { replaySession } from "./lifecycle.ts";
+import { replaySession, type SelectionWindow } from "./lifecycle.ts";
 import type { ModelEvent } from "./events.ts";
 import { releaseId, units } from "./observations.ts";
 import type { ModelSession } from "./specification.ts";
@@ -115,10 +115,15 @@ function reports(
   return deliveries;
 }
 
-function project(session: ModelSession, channel: Channel, digest: PlanDigest) {
+function project(
+  session: ModelSession,
+  channel: Channel,
+  digest: PlanDigest,
+  selection?: SelectionWindow | null,
+) {
   const { spec, peers, assignments } = session;
   const { job } = channel;
-  const trace = replaySession(session, channel.events, digest);
+  const trace = replaySession(session, channel.events, digest, selection);
   const observed =
     job.source === peers.host &&
     job.id === spec.job &&
@@ -182,6 +187,9 @@ export function evaluateModel(
   planning: PlannerDelivery,
   channels: ReadonlyMap<ModelSession, Channel>,
   digest: PlanDigest,
+  // When modelling a dispatch barrier, only the protected receiver can
+  // supply the selected windows. The independent scanner has its own authority.
+  windows?: ReadonlyMap<ModelSession, SelectionWindow>,
 ) {
   const absent: Channel = {
     events: [],
@@ -189,7 +197,14 @@ export function evaluateModel(
     job: { source: {}, id: "", attempt: 0, status: "skipped" },
   };
   const receive = (session: ModelSession) =>
-    project(session, channels.get(session) ?? absent, digest);
+    project(
+      session,
+      channels.get(session) ?? absent,
+      digest,
+      windows && session.spec.domain === "static"
+        ? (windows.get(session) ?? null)
+        : undefined,
+    );
   const valid = checkAssignments(attempt, digest);
   const ordinary = valid.ordinary ? attempt.ordinary.map(receive) : [];
   const scanner = valid.scanner ? receive(attempt.scanner) : null;
