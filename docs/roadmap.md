@@ -1,6 +1,6 @@
 # Implementation and adoption roadmap
 
-**Phase B has begun with the [B.1 synthetic session model](architecture/synthetic-sessions.md).** The [owner-approved direction](adr/0012-typescript-and-rust.md) preserves the TypeScript core and [ADR-0011 isolation](adr/0011-execution-isolation.md). Freeze the [PR #27 Python baseline](architecture/internal-execution.md#pr-27-hosted-completion). Defer further validator expansion. Production execution remains unavailable.
+**Phase B continues with the [B.1 synthetic session model](architecture/synthetic-sessions.md) and completed [B.2b hosted feasibility series](architecture/hosted-evidence-results.md).** The owner accepted the hosted feasibility findings and approved [strategy C: select authority, then establish readiness](architecture/hosted-trust.md#when-can-a-task-be-ready) on 15 December 2026. Contract migration and implementation require separate review; production hosted acceptance remains closed. The [owner-approved direction](adr/0012-typescript-and-rust.md) preserves the TypeScript core and [ADR-0011 isolation](adr/0011-execution-isolation.md). Freeze the [PR #27 Python baseline](architecture/internal-execution.md#pr-27-hosted-completion). Defer further validator expansion. Production execution remains unavailable.
 
 ## Implementation phases
 

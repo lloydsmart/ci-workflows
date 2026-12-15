@@ -1,6 +1,6 @@
 # Proposed non-privileged hosted feasibility trial
 
-**Local preparation only** for [#30](https://github.com/lloydsmart/ci-workflows/issues/30). [Inert B.2b sources and ordered runbook](../../experiments/hosted/README.md) implement the direct-output trial below. No installation, publication, external resources, dispatch or live evidence. Each needs separate owner authority. [Hypotheses and sources](github-evidence.md) · [Proposed trust contract](hosted-trust.md)
+**Historical trial design** for [#30](https://github.com/lloydsmart/ci-workflows/issues/30). [Inert B.2b sources and ordered runbook](../../experiments/hosted/README.md) implement the direct-output trial below. The separately owner-authorised synthetic execution series completed on 15 December 2026. See the [reviewed results](hosted-evidence-results.md) for observations, inconclusive cases and unavailable cells. The proposed controls below preserve the original feasibility criteria; they confer no new installation, publication, dispatch or execution authority. [Hypotheses and sources](github-evidence.md) · [Proposed trust contract](hosted-trust.md)
 
 Can a protected gate match one small delivery to one authorised job in the current attempt using only a fixed dependency, GitHub job context and independent read-only metadata? Can it detect incomplete reruns? Investigate larger deliveries separately so that a failed artefact hypothesis cannot obscure the direct-output result.
 
