@@ -1,4 +1,6 @@
-# Phases B.3.2–B.3.5 — Scanner feasibility and assurance
+# Phases B.3.2–B.3.6 — Scanner feasibility and assurance
+
+<a name="phases-b32b35--scanner-feasibility-and-assurance"></a>
 
 **[Issue #31](https://github.com/lloydsmart/ci-workflows/issues/31) remains open.** A verified, confined caller could supply evidence of detector processing alongside independent host observations. All experiments here used synthetic host evidence. Equivalence to the frozen scanner remains unproven. [ADR-0015](../adr/0015-scanner-coverage.md) and the [B.3.1 reconciliation model](scanner-reconciliation.md) remain unchanged.
 
@@ -173,4 +175,66 @@ The review recalculated retained timings without repeating either campaign. At 6
 
 The owner accepts the narrow synthetic finding that sharing preparation can preserve individual workload accountability in these fixtures. Retain the fresh single-operand reference, independent host evidence and all [assurance requirements](../security.md#assurance-for-a-validation-result). The experimental implementations and evidence remain private.
 
-Prioritise bounded serial reuse with explicit dispatch, retrospective resource accounting and independent recovery. Compare fresh sessions with groups of two and four initially, then eight. Study bounded persistent Git acquisition separately. Defer detector batching pending equivalent assurance and practical benefit. No mechanism, group size or architectural change is approved. Further experiments require separate owner authorisation.
+B.3.5 recommended comparing fresh sessions with groups of two and four initially, then eight, with explicit dispatch, retrospective resource accounting and independent recovery. Detector batching still requires equivalent assurance and practical benefit.
+
+## B.3.6 — Bounded serial reuse and recovery accounting
+
+**Immediate recycling failed at the original capacity in all three layouts.** Restoring the full charge after a disputed retirement could exceed a session's budget. Even fresh sessions could claim the same capacity twice if they shared a surviving pool.
+
+On 17 December 2026 a private offline TypeScript experiment at [`dad980d`](https://github.com/lloydsmart/ci-workflows/commit/dad980dbda1a53f7b760b87b8749edc1dae2b830) compared one session per operand with shared preparation for serial groups of two and four. Each operand still required a fresh isolated workload, input view, scratch space, streams, single-use release, independent consumption evidence and separate retirement. All observations were synthetic. No scanner, native workload or hosted job ran.
+
+The experiment used unchanged [B.1 lifecycle replay](synthetic-sessions.md#transitions-and-refusal) with the original 64-event limit per session and [B.3.1 reconciliation](scanner-reconciliation.md) per release and across the ordered scan. Private adapters handled assignment, dispatch, capacity and hand-off. Inspection showed why the private assignments would fail full [B.1 admission](../../src/core/experimental/expectations.ts). B.1 expects one full-history scanner assignment and positive stream budgets. The adapter split one scan across workloads and deliberately allowed zero stdout bytes, as the [frozen scanner](../../src/adapters/gitleaks-snapshot.ts) requires.
+
+### Independent reproduction and cancellation
+
+Both strict TypeScript checks passed. The review reproduced the declarations and results byte for byte and independently reconciled 15,251 main accounting transitions. The 498 primary and 18 supplemental controls yielded 84 clean scans, 24 violations and 408 errors. The aggregate passed 51 times and blocked 465 times, including all 48 missing-planner controls. All 516 independently admitted canaries passed.
+
+Of 1,120 accepted releases, 632 earned individual diagnostic credit. Only 372 positions belonged to complete reconciled scans, which could still report violations or lack a plan. Normalisation reduced all 408 errors to `missing` at the gate. Shared construction logic could hide mistakes common to proposed and expected assignments. Scripted observations cannot prove detector behaviour or live protection.
+
+The review reproduced six credit discrepancies. B.1 rejected cancellations appended to already retired sessions. Recording cancellation against the attempt restored ten diagnostic credits without changing predictions or unblocking any gate. After final retirement the aggregate evidence reason changed from `unverified-producer` to `missing-report` in three cases.
+
+### Retrospective charges
+
+Each baseline reservation promised 134,217,728 working bytes and 4,194,304 bytes for independent recovery. The review summed the runtime and all active or disputed workload charges at each transition. Only the amount above a session's working reservation is local excess. Adding the reservation to its contents would count them twice. Outstanding reservations can also exceed the pool while each session fits individually. Cumulative placements count repeated grants over time. Quarantine stops new admissions but supplies no additional capacity.
+
+| Reproduced denial | Simultaneous working obligations | Bytes |
+| --- | --- | ---: |
+| B.3.5, after the second release and before exec | One runtime and two workloads | 224,621,372 |
+| Four prior retirements disputed during the fifth execution | One runtime and five workloads | 526,612,034 |
+
+Each calculation includes 23,294,264 runtime bytes and 100,663,554 bytes per two-byte operand. The holder contradicted its earlier report that scratch space was clear, while still confirming emptiness and removal. [B.1 restores the whole workload charge](synthetic-sessions.md#transitions-and-refusal). These contradictory reports do not establish that the original allocations survived or that physical memory ran out. Parent enforcement and recovery headroom remain unmeasured.
+
+Immediate return exceeded a limit in **48/57** matched denial controls against **0/57** with the full attempt backed in advance. Only immediate return included the additional B.3.5 reproduction, bringing its total to 49/58.
+
+In six controls with decreasing timestamps, three per policy, B.1 rejected the chronology. The private allocator restored the charge as an extra precaution. Counting only matched denials recognised by B.1 gives **45/54 against 0/54**. Four pairs of fresh-session cases per policy repeated the same transitions. The 115 named denial controls cover 107 distinct accounting histories and give no real-world probability estimate.
+
+Retaining all revocable charges at the original capacity allowed only one of five releases in each layout with an enforceable per-workload veto. Full backing covered the finite attempt but retained capacity even after clean completion. Repeating this policy on a surviving finite pool would eventually prevent further admission.
+
+### Dispatch and restart limits
+
+The simulated allocator reserved capacity before committing dispatch. Only a reservation known to be unsent could be returned before retirement. Acknowledgement and workload release were separate. No accepted release followed a recorded fence.
+
+- **First negative retirement.** Static inspection identified a counterexample that the experiment did not run. The private adapter can mistake a first negative workload retirement for a proof still awaited. After enclosing retirement it can admit another session with spare backing before final settlement blocks the attempt. The retrospective controls started with a positive proof.
+- **Restart.** All 54 accepted reloads relied on surviving authority, bindings, journals and original peers. Different budgets produced identical checkpoints. A checkpoint alone cannot reconstruct the obligations.
+- **Silence.** Idle and fully executed groups produced identical visible records after acknowledgement and evidence loss. The private sensitivity estimate for a pair fell from 224,621,372 to 23,294,264 bytes at acknowledgement. Without an enforceable per-workload veto, acknowledgement alone cannot exclude execution of the whole group.
+- **Conflicting records.** Inspection showed that a late conflicting acknowledgement can quarantine the pool without restoring a returned charge. The ledger can understate obligations if a distinct activation remains possible.
+
+### Five-operand preparation costs
+
+The clean fixtures used five two-byte files. Estimates assume one 23,294,237-byte executable transfer per preparation. Separate controls measured lost credit when the first group's material lost protection.
+
+| Layout | Preparations | Lifecycle exchanges | Estimated transfer, bytes | Releases | Completions losing credit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh | 5 | 55 | 116,471,185 | 5 | 1 |
+| Pairs | 3 | 47 | 69,882,711 | 5 | 2 |
+| Groups of four | 2 | 43 | 46,588,474 | 5 | 4 |
+
+Logical exchanges count each event once. The harness replayed every prefix and then the complete trace. The review calculated 385, 455 and 637 event examinations respectively. No production speed-up was demonstrated.
+
+### Capacity ownership and reclamation
+
+Fresh single-operand execution remains the reference. Bounded preparation reuse remains an unapproved candidate. The allocator and checkpoint remain unqualified. All [assurance requirements](../security.md#assurance-for-a-validation-result) and [ADR statuses](../adr/README.md) stand.
+
+[Independent destruction evidence](hosted-trust.md#recovery-accounting) could permit physical reclamation while affected validation remains unsuccessful. The proof would need to identify the original domain, establish disposal before reuse and rule out any surviving authority to use or recreate the allocation. It would also need to survive coordinator failure and account for external resources separately. Ordinary enclosing retirement cannot establish this. Restoring a numerical charge cannot restore lost recovery authority.
+
+Prioritise durable capacity ownership and independent reclamation. The proposed next investigation would admit two workloads sequentially against one surviving pool, then attempt a third admission. Compare fresh sessions with bounded pairs under ordinary revocable retirement, independent proof of destruction and a contradiction of that proof. Keep persistent Git acquisition separate. No reclamation mechanism or dispute expiry is approved. Further experiments require separate owner authorisation.
