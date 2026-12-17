@@ -1,4 +1,4 @@
-# Phases B.3.2–B.3.4 — Scanner feasibility and assurance
+# Phases B.3.2–B.3.5 — Scanner feasibility and assurance
 
 **[Issue #31](https://github.com/lloydsmart/ci-workflows/issues/31) remains open.** A verified, confined caller could supply evidence of detector processing alongside independent host observations. All experiments here used synthetic host evidence. Equivalence to the frozen scanner remains unproven. [ADR-0015](../adr/0015-scanner-coverage.md) and the [B.3.1 reconciliation model](scanner-reconciliation.md) remain unchanged.
 
@@ -106,4 +106,71 @@ The experiment explicitly marked all 2,304 strict byte prefixes of one ASCII mes
 
 The owner accepted the narrow conclusion that validating detailed private evidence before reduction catches inconsistencies in this domain. Independent host evidence remains mandatory. The receiver and bespoke parser remain private. No first-party Go component or production scanner mechanism has been selected.
 
-Investigate protected preparation reuse for fresh single-operand workloads next. Study bounded persistent Git acquisition separately. Batching requires equivalent assurance and demonstrated practical benefit over the optimised single-operand reference. All further experiments require separate owner authorisation.
+B.3.4 recommended investigating protected preparation reuse for fresh single-operand workloads next and studying bounded persistent Git acquisition separately. Batching requires equivalent assurance and demonstrated practical benefit over the optimised single-operand reference. All further experiments require separate owner authorisation.
+
+## B.3.5 — Protected preparation reuse
+
+On 17 December 2026 a private offline TypeScript experiment at [`5cf5e5d`](https://github.com/lloydsmart/ci-workflows/commit/5cf5e5dc6d5b1952054523cdd23d13cf5815aa60) compared **fresh** preparation and a separate session per operand with **shared** preparation in one serial session. Both layouts kept a fresh workload, input view, scratch space, streams, single-use release and independent retirement proof per operand. The holder also had to confirm enclosing session retirement and disposal of the protected material.
+
+Private assignment and hand-off adapters split one independent scan across workloads and combined their evidence for the unchanged [aggregate evaluator](aggregate-results.md). Each release bound the ordered manifest, global position and exact operand. The receiver checked worker processing against separately scripted host consumption and exit observations. It applied [B.3.1](scanner-reconciliation.md) unchanged to each release and to the ordered scan. No real scanner, Git acquisition, native isolation or hosted job ran.
+
+### Independently reproduced results
+
+The independent review verified the preserved package and its repository copies. Both strict TypeScript checks passed. The declarations, control results, semantic counterexamples and verification index reproduced byte for byte. All 317 declared controls matched their expected classifications.
+
+| Controls | Cases | Clean | Violations | Receiver errors |
+| --- | ---: | ---: | ---: | ---: |
+| Eight base cases, both layouts, with and without a planner return | 32 | 20 | 12 | 0 |
+| Split snapshot reads and the 256-finding limit | 4 | 2 | 2 | 0 |
+| Shared-session rejection cases | 126 | 0 | 0 | 126 |
+| Fresh-session rejection cases | 5 | 0 | 0 | 5 |
+| Six faults before each of 25 lifecycle events | 150 | 0 | 0 | 150 |
+| **Total** | **317** | **22** | **14** | **281** |
+
+The aggregate passed 12 times and blocked 305 times. In the 16 base cases without a planner return, the scanner reported ten clean results and six violations. All 16 gates blocked. These cases still ran discovery and had no ordinary tasks. They did not exercise arbitrary planner or policy failures or missing support on an empty comparison. Two additional controls combined a missing planner return with an upstream skip. Both retained earlier findings and blocked on both obligations.
+
+Each layout preserved 19 ordered contributions and five findings across the eight base cases, including both merge-parent findings. A later skip preserved earlier findings but denied coverage. The receiver rejected 257 findings spread across individually valid rows. In a separate control, a coherent change from one finding to two still produced a violation in both layouts. Consistency cannot establish truthful multiplicity.
+
+**Both levels of reconciliation matter.** Among the 281 receiver errors, the whole-scan diagnostic alone returned `passed` 20 times and `failed` once. Exchanging two native exits preserved the apparent violation but broke both individual matches. All 281 reached the gate as `missing` and blocked. The private records distinguish cancellation, execution faults and coverage gaps that this aggregate projection loses.
+
+### Dispatch and recovery review
+
+Across the 150 fault controls, no further releases followed the fault and all 180 earlier completions lost credit. All 150 separately admitted canaries passed. These results establish separation in the model only.
+
+Across the full matrix, all 47 cases requiring retention kept the full 132 MiB reservation, including 4 MiB for recovery. Six retained it despite confirmed enclosing retirement because a workload leaf remained unresolved. The model retained capacity both on silence and when two channels claimed the same route.
+
+**Dispatch.** Static inspection found that the fresh layout infers dispatch from trace times and preceding cleanup. It treats overlapping or withheld sessions as unstarted and uncharged. This assumes a trusted dispatcher and one clock. A late cancellation after retirement can register as an ordering error, and a decreasing final timestamp can affect the next dispatch check. Neither combination was tested. Live use needs independent dispatch and [capacity ownership](hosted-trust.md#recovery-accounting), attempt-wide cancellation and accounting that survives restart.
+
+**Retrospective denial.** In one reproduced case the holder disputed the first retirement after the second release. Inspection shows that two leaf charges of 100,663,554 bytes could then coexist. Including the runtime gives a potential obligation of 224,621,372 bytes against 134,217,728 working bytes. The model records the largest individual leaf. Actual consumption, parent enforcement and recovery headroom remain unmeasured. The final retained session charge already includes the unresolved leaf.
+
+**Protection and independence.** The receiver regenerates assignment tables with the same constructor, so a construction error can affect both copies. Deterministic mount identities, peer references, protection samples and a stipulated 76-byte summary cannot prove continuous immutability, independent live observation or detector behaviour.
+
+### Replay and reporting limits
+
+The private adaptation extended [B.1 replay](synthetic-sessions.md#transitions-and-refusal) from 64 events to eight blocks of at most 64. Inspection found one continuous clock, assignment sequence, failure state and reservation ledger. All 323 comparisons with unchanged replay agreed, including three empty traces. Each used at most one block and the longest had 46 events. Separate clean comparisons reached 60 events.
+
+Only the adaptation accepted shared traces of 116, 228 and 452 events. It rejected a 65-event block and a ninth block. Late material loss revoked earlier blocks' successes. The experiment did not systematically test missing, duplicated, reordered or contradictory observations across block boundaries. The adapter builds the sequence before checking bounds, and an invalid later block can prevent replay of the entire prefix.
+
+The review verified control membership. The 126 named shared-session rejections ran in a different order from the declaration. Eight expected causes appeared after another diagnostic, so the checks establish presence only. The 23 pre-dispatch refusals used empty decision vectors. Once a table was admitted, unissued positions retained explicit nulls.
+
+### Preparation costs and failure exposure
+
+The review reproduced the untimed counts and material-loss results for 1, 2, 8, 16, 32 and 64 two-byte files. Each clean session costs four lifecycle events plus seven per operand. Transfer estimates assume one [23,294,237-byte executable](gitleaks-snapshot.md#published-stdlib-image) per preparation.
+
+| Layout for 64 files | Preparations | Total events | Estimated transfer, bytes | Completions exposed per session |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh | 64 | 704 | 1,490,831,168 | 1 |
+| Groups of two, projected | 32 | 576 | 745,415,584 | 2 |
+| Groups of four, projected | 16 | 512 | 372,707,792 | 4 |
+| Groups of eight, projected | 8 | 480 | 186,353,896 | 8 |
+| Shared | 1 | 452 | 23,294,237 | 64 |
+
+The intermediate groups are calculations only. Eight operands leave four spare events under the original bound. The experiment injected material loss just before the first session closed. This invalidated the sole completion so far in the fresh layout and all 64 completions in the shared layout. Both logical scans blocked.
+
+The review recalculated retained timings without repeating either campaign. At 64 files, median evaluation of prebuilt traces took 103.61 ms fresh and 89.04 ms shared over 12 samples each. Separately, allocation, copying and hashing of synthetic buffers took median totals of 1,542.03 ms and 674.65 ms over six samples each. Shared preparation still required 1,490,831,168 bytes of per-use hashing, with a median of 657.05 ms. The campaigns measure different operations and their times cannot be added. They exclude live transfer, protected staging, service and detector startup, scanning, recovery and teardown. They establish no production speed-up.
+
+### Architectural disposition
+
+The owner accepts the narrow synthetic finding that sharing preparation can preserve individual workload accountability in these fixtures. Retain the fresh single-operand reference, independent host evidence and all [assurance requirements](../security.md#assurance-for-a-validation-result). The experimental implementations and evidence remain private.
+
+Prioritise bounded serial reuse with explicit dispatch, retrospective resource accounting and independent recovery. Compare fresh sessions with groups of two and four initially, then eight. Study bounded persistent Git acquisition separately. Defer detector batching pending equivalent assurance and practical benefit. No mechanism, group size or architectural change is approved. Further experiments require separate owner authorisation.
