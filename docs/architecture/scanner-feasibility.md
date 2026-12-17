@@ -1,6 +1,7 @@
-# Phases B.3.2–B.3.6 — Scanner feasibility and assurance
+# Phases B.3.2–B.3.7 — Scanner feasibility and assurance
 
 <a name="phases-b32b35--scanner-feasibility-and-assurance"></a>
+<a name="phases-b32b36--scanner-feasibility-and-assurance"></a>
 
 **[Issue #31](https://github.com/lloydsmart/ci-workflows/issues/31) remains open.** A verified, confined caller could supply evidence of detector processing alongside independent host observations. All experiments here used synthetic host evidence. Equivalence to the frozen scanner remains unproven. [ADR-0015](../adr/0015-scanner-coverage.md) and the [B.3.1 reconciliation model](scanner-reconciliation.md) remain unchanged.
 
@@ -237,4 +238,67 @@ Fresh single-operand execution remains the reference. Bounded preparation reuse 
 
 [Independent destruction evidence](hosted-trust.md#recovery-accounting) could permit physical reclamation while affected validation remains unsuccessful. The proof would need to identify the original domain, establish disposal before reuse and rule out any surviving authority to use or recreate the allocation. It would also need to survive coordinator failure and account for external resources separately. Ordinary enclosing retirement cannot establish this. Restoring a numerical charge cannot restore lost recovery authority.
 
-Prioritise durable capacity ownership and independent reclamation. The proposed next investigation would admit two workloads sequentially against one surviving pool, then attempt a third admission. Compare fresh sessions with bounded pairs under ordinary revocable retirement, independent proof of destruction and a contradiction of that proof. Keep persistent Git acquisition separate. No reclamation mechanism or dispute expiry is approved. Further experiments require separate owner authorisation.
+B.3.6 recommended testing durable capacity ownership and independent reclamation with a third admission against the same surviving pool. [B.3.7](#b37--capacity-ownership-and-independent-reclamation) completed that synthetic comparison, including a challenge to the claimed destruction.
+
+## B.3.7 — Capacity ownership and independent reclamation
+
+**Validation can remain permanently unsuccessful even when capacity is safe to reclaim.** The model assumed an independent authority could prove disposal of the original allocation and prevent its recreation before reuse. The experiment did not establish how to enforce that guarantee.
+
+On 17 December 2026 a private offline TypeScript experiment at [`03e0e84`](https://github.com/lloydsmart/ci-workflows/commit/03e0e84685800c00c3b9e0391435b52e9a14bb6d) compared two serial workloads in fresh sessions with the same pair sharing protected preparation. A separate invocation then requested a third workload from the same pool. The model retained the [B.3.6 adapter limitations](#b36--bounded-serial-reuse-and-recovery-accounting). No scanner, native workload or hosted job ran.
+
+### Independent reproduction and admission
+
+Both strict TypeScript checks passed. The independent review reproduced the declarations and results byte for byte and reconciled all **8,915 accounting transitions**.
+
+| Population | Primary controls | Supplemental controls | Transitions |
+| --- | ---: | ---: | ---: |
+| Focused B.3.6 dispatcher comparison | 10 | 0 | 235 |
+| Common model | 217 | 18 | 8,680 |
+| Total | 227 | 18 | 8,915 |
+
+All 245 declared controls matched. Removing control and hidden-state labels left eight distinct focused histories and 229 distinct visible histories among the 235 common controls. Ten separate canaries passed in 160 additional transitions. The declarations predicted third grants. The checker derived third releases and outcomes from the scenario and observed decisions. The review verified both independently.
+
+With spare working and recovery capacity, the private B.3.6 dispatcher released the second workload even when the first retirement report denied scratch clearance. This occurred both after completion and in a race with exec. A proof irrecoverably missing at closure also allowed release. All three attempts eventually blocked. The correction fenced admission on attributed denial or final omission while preserving racing exec and completion observations. A pending proof could still arrive before closure. Denial after confirmation already restored the charge and fenced admission.
+
+**Unexecuted counterexample from independent review.** After a confirmed leaf and closure, a first negative enclosing retirement retains the reservation in unchanged [B.1 replay](../../src/core/experimental/lifecycle.ts). The private common adapter can mistake the diagnostic for an unfinished prefix, accept separate parent disposal and admit another fresh session in the same invocation before settlement blocks it. Physical discharge cannot restore that authority.
+
+### Disposal and retrospective exposure
+
+Under assumed irreversible disposal, all 24 matched validation failures stayed blocked while each third invocation passed. All 54 pre-reuse disposal faults quarantined the pool without a third grant or recorded excess. Both healthy layouts completed three releases and returned all capacity. This finite comparison cannot establish sustained progress.
+
+In each layout, paired histories gave the owner identical evidence through reuse and the later contradiction. If disposal reports can be wrong, even an authenticated journal cannot distinguish genuine destruction from possible survival. Exposure could begin before release, when reserving the second fresh session or preparing the second workload in a shared session. At the second release the [working obligations](#retrospective-charges) could be 123,957,818 or 224,621,372 bytes. These are contractual exposures. Physical occupancy was unmeasured. Retained backing can cover possible survival without ruling it out. An enforceable destruction guarantee would exclude the survival history.
+
+| Excess at any transition in a common history | Ordinary excess | Within ordinary limits | Total |
+| --- | ---: | ---: | ---: |
+| Candidate excess | 4 | 12 | 16 |
+| Within candidate limits | 63 | 156 | 219 |
+| Total | 67 | 168 | 235 |
+
+The candidate ledger followed the selected policy of immediate return, retention or independent disposal. Its 16 excesses covered 12 distinct visible histories. The 67 ordinary excesses came from a counterfactual projection of [B.1 reversible charges](synthetic-sessions.md#transitions-and-refusal) over all 235 executed histories. An allocator enforcing those charges could have refused some commitments.
+
+In four immediate-return histories the initial model recorded denial one transition before restoring the charge. Combining both updates removed the transient undercount without changing final outcomes. This establishes atomicity only in the model. Restoration and quarantine cannot cover an earlier double commitment.
+
+### Ownership across replacement
+
+The common model accepted 97 of 129 reconstruction contexts and refused 32. Recovering serialised accounting depended on a current external anchor identifying the writer and latest journal commitment. Identical records could precede healthy reload or coordinator loss. The fixture supplied coordinator liveness information, continuing original-object control and an independent guard against admission after authority loss. Checking a changed generation on a blocked attempt did not test a stale caller at release.
+
+The same constructor generated the disposal claim and the expected answer. A sequence number could match different preceding histories. Distinct issuer labels and matching inventories cannot establish independence, inventory completeness or disposal of external capture buffers. The model simplified acknowledgement, omitted cancellation and withdrawal, and tested issuer loss only before proof acceptance. Crash consistency, rollback prevention and enforcement after authority loss remain unproven.
+
+### Aggregate acceptance and publication
+
+Of 155 individual diagnostic credits in the original invocations, 100 belonged to fully reconciled scans. Across the 235 common histories, **44 original invocations passed provisionally and 34 still passed at final evaluation**. All ten reversals followed the third release. Their provisional inputs satisfied the exercised [in-process aggregate requirements](aggregate-results.md).
+
+- Six ordinary retirement denials invalidated earlier workload evidence.
+- In four cases the raw scan still passed. The capacity owner blocked acceptance when later evidence contradicted disposal.
+
+The private adapter reduced all 201 blocked original results to missing scanner evidence at the gate, obscuring two complete scans that reported violations. Preserve findings separately from an [overall refusal](synthetic-sessions.md#producer-hand-off-and-gate).
+
+No result was published externally. [Hosted acceptance](hosted-trust.md#from-selection-to-acceptance) already requires independent terminal gate and run checks. These checks leave open when later credible contradictions can be excluded. A consumer may already have acted on a published success. Physical reclamation supplies no missing validation evidence.
+
+### Proposed owner decision
+
+First define the resource lifetime and which independent authority could establish its end. Decide how to settle surviving external allocations, revoke outstanding creation rights and handle credible contradictions before reuse or authoritative publication.
+
+The review then proposes assessing existing [ADR-0011 enforcement](../adr/0011-execution-isolation.md) and [independent recovery](oci-independent-recovery.md) against that contract. A dedicated disposable domain is a candidate for initial qualification. [Persistent Linux and WSL](hosted-trust.md#recovery-accounting) need separate qualification.
+
+Fresh single-operand execution remains the reference. Bounded preparation reuse remains an unapproved candidate. Keep persistent Git acquisition separate. All [assurance requirements](../security.md#assurance-for-a-validation-result), [ADR statuses](../adr/README.md) and the [frozen PR #27 baseline](internal-execution.md#pr-27-hosted-completion) stand. No mechanism, dispute expiry, execution environment or further experiment is approved here. Production execution remains unavailable.
