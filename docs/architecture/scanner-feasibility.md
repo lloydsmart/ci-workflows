@@ -1,6 +1,6 @@
-# Phase B.3.2 and B.3.3 — Scanner feasibility and assurance
+# Phases B.3.2–B.3.4 — Scanner feasibility and assurance
 
-**[Issue #31](https://github.com/lloydsmart/ci-workflows/issues/31) remains open.** A verified, confined caller could supply evidence of detector processing alongside independent host observations. Both studies simulated host evidence. Equivalence to the frozen scanner remains unproven. [ADR-0015](../adr/0015-scanner-coverage.md) and the [B.3.1 reconciliation model](scanner-reconciliation.md) remain unchanged.
+**[Issue #31](https://github.com/lloydsmart/ci-workflows/issues/31) remains open.** A verified, confined caller could supply evidence of detector processing alongside independent host observations. All experiments here used synthetic host evidence. Equivalence to the frozen scanner remains unproven. [ADR-0015](../adr/0015-scanner-coverage.md) and the [B.3.1 reconciliation model](scanner-reconciliation.md) remain unchanged.
 
 ## B.3.2 — Local detector experiments
 
@@ -73,8 +73,37 @@ Investigate bounded persistent Git acquisition separately. The [history reader](
 
 No production mechanism has been selected. A first-party Go component, replacement consumption witness, policy relaxation, session reuse mechanism and production admission each require separate owner approval.
 
-## Proposed B.3.4 — Offline TypeScript receiver
+## B.3.4 — Offline TypeScript receiver
 
-**Awaiting separate authorisation.** Use synthetic host records and retained evidence to test whether a bounded receiver can preserve the 18 rejections, catch the 12 additional inconsistencies and retain genuine multiplicity without expected detector answers. Check callback and disposition contradictions and all 21 terminal defects independently. Document the six coherent counterexamples. Stop if this requires duplicating detection logic or rejecting legitimate repeats.
+On 17 December 2026 an offline replay against [`9ce1c91`](https://github.com/lloydsmart/ci-workflows/commit/9ce1c91e6eacc1dd497a91803728d633371058e1) tested whether a bounded receiver could catch inconsistencies before reduction while preserving genuine finding multiplicity. The receiver matched worker observations to the protected manifest and policy, checking callbacks, processing decisions, attribution and terminal totals. It reduced only consistent records to identities, states and counts. The unchanged B.3.1 model reconciled these with independently constructed synthetic host evidence. The evaluator alone used expected detector answers.
 
-Replay B.3.2a only against its retained fields. Its reserialised rows lack original stream hashes, elapsed times, per-finding file observations and separate terminal attempt and release fields available in B.3.2b. Mark absent observations unavailable. Never reconstruct them from expectations or credit them as independently verified.
+### Independent engineering review
+
+The review verified the retained inputs and model copies and reconciled all 36 mutations across both direct orders. The receiver preserved the direct counts `[1, 2]` and `[2, 1]` and the file counts `[1]` and `[2]`. It diagnosed all 21 historical terminal defects separately while preserving each earlier gap and finding.
+
+| Evidence decision | Cases | Interpretation |
+| --- | --- | --- |
+| Both rejected | 12 | Contribution, binding or terminal defects |
+| B.3.1 alone rejected | 6 | Host consumption, exit or retirement disagreement |
+| Receiver alone rejected | 12 | B.3.1 had already classified all 12 reports as violations |
+| Both accepted | 6 | All six coherent changes to finding groups or counts yielded `failed` |
+
+No mutation produced a clean verdict. A caller can still give a consistent but false account of processing or findings. The replay does not demonstrate that a production gate would prevent a false clean result. Scanner equivalence and live host assurance remain unproven.
+
+### Review findings
+
+- **Diagnostic attribution.** Provisional counts required valid rows, matching run and request identities, wrapper version and profile, plus attempt, release and interface where available. Settings or policy drift and unknown tool versions still left counts attributable to inputs but unverified under the selected configuration. Static inspection showed that the receiver skips the source check on truncated direct deliveries even if it has already received a contradictory declaration. The reviewer did not test that combination. None of these cases permits complete coverage.
+- **TypeScript.** A strict no-emit check of private copies under [repository settings](../../tsconfig.json) produced 43 diagnostics, four in the decoder, none in the receiver and 39 in the experimental harness. Any reuse requires a clean strict type-check.
+- **Terminal totals.** After row loss, lower bounds and the overall ceiling can miss impossible overcounts. Future receivers should account for the remaining rows’ finding capacity.
+- **Control accounting.** The evaluator summarised expected decisions. The review independently counted 13 positive and 98 negative additional controls from observed decisions. Future experiments should count observed outcomes and verify the control inventory separately.
+- **Evidence profiles.** For B.3.2a the replay checked hashes of reserialised records and kept reported lengths through edits. Original stream hashes, elapsed times, per-finding file associations and separate terminal attempt and release fields were unavailable. For B.3.2b it checked original stream hashes and recalculated edited delivery lengths. Acceptance meant historical compatibility for B.3.2a and completeness under the serial profile for B.3.2b. Neither satisfied the richer synthetic contract. Both lacked a worker protocol version and measured filesystem modes. Only synthetic file records reported forwarded callback completion and return errors.
+
+### Interrupted delivery
+
+The experiment explicitly marked all 2,304 strict byte prefixes of one ASCII message incomplete. That alone prevented acceptance, so the sweep tested diagnostic recovery without establishing independent detection of transport interruption. The review independently reconstructed why 23 cuts lost earlier diagnostics. Each fell inside a boolean literal after one or two complete rows. Recognising partial literals as truncation preserved the expected diagnostics on every cut. A split multibyte UTF-8 character can prevent decoding. Recovery depends on member order, and the sweep excluded file-source deliveries and other message shapes.
+
+### Disposition
+
+The owner accepted the narrow conclusion that validating detailed private evidence before reduction catches inconsistencies in this domain. Independent host evidence remains mandatory. The receiver and bespoke parser remain private. No first-party Go component or production scanner mechanism has been selected.
+
+Investigate protected preparation reuse for fresh single-operand workloads next. Study bounded persistent Git acquisition separately. Batching requires equivalent assurance and demonstrated practical benefit over the optimised single-operand reference. All further experiments require separate owner authorisation.
