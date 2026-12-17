@@ -39,3 +39,5 @@ A test-only projection exercises the unchanged [aggregate evaluator](../../src/c
 ## Remaining evidence
 
 The projection, eligibility, source identities, fresh release and observations are synthetic premises. A worker that simply echoes expected identities could still misrepresent processing. This test cannot establish trustworthy live signals, detect an omission in the trusted inventory itself or show that an upstream batch preserves detector semantics. It makes no Git or scanner calls. [Independent observation](gitleaks-snapshot.md#input-and-consumption-evidence), [history acquisition](gitleaks-history.md#authority-and-closure) and [session retirement](synthetic-sessions.md) remain separate obligations.
+
+The [B.3.2 experiments and B.3.3 assessment](scanner-feasibility.md) examine which caller observations need checking before reduction to this model and which claims still depend on reviewed scanner behaviour.
