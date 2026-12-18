@@ -81,7 +81,9 @@ For all three, the original holder must be armed before admission. Use local mon
 
 ### Recovery accounting
 
-Keep a protected charge from dispatch of a session through positive original retirement. Return an individual slot only on its own proof. Keep headroom for recovery. A disputed proof restores the charge and invalidates affected earlier successes. The [B.1 model](synthetic-sessions.md#transitions-and-refusal) retains uncertainty indefinitely. Distinguish the lifetime of physical resources from the evidence required for validation.
+On 18 December 2026 the owner approved the [B.3.8 initial qualification model](native-enforcement-feasibility.md#decision-a--restricted-initial-qualification) and [GitHub provider boundary](native-enforcement-feasibility.md#decision-b--provider-owned-infrastructure). Budget before the first material commitment and reclaim capacity only on independent proof of irreversible disposal within that scope.
+
+The [B.1 model](synthetic-sessions.md#transitions-and-refusal) reserves capacity from dispatch, protects recovery headroom and returns a workload slot on its own retirement proof. A dispute restores the charge indefinitely and invalidates affected successes. The table records the earlier B.2 proposals.
 
 | Environment | Simplest proposed owner and scope of the fence |
 | --- | --- |
