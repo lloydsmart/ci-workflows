@@ -78,3 +78,5 @@ CPU includes the census and uses coarse [waited-child ticks](https://man7.org/li
 3. Consider bounded comparison reuse within one attempt where justified. Only the loose and packed variants of one deliberately repetitive fixture repeated ordered blob pairs. Each issued 56 diffs for seven pairs per capture. Across the series, 588 of 2,952 calls were theoretically avoidable. All diffs in those two cells took 2.527 s on the candidate, including the required first comparisons. No reuse saving was measured.
 
 Preserve [every logical contribution](../adr/0015-scanner-coverage.md#coverage-requirements), including paths, modes, parent edges, fragments, ordinals, multiplicity and empty comparisons. Charge projected bytes on every use and preserve attempt boundaries. Each investigation requires separate owner authorisation.
+
+[B.3.10](git-inventory-authority.md) examined the first priority with a separate synthetic graph and the reference reader. It records the owner's qualification directions and the remaining gap between inventory selection and final evaluation.
