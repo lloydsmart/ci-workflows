@@ -88,3 +88,5 @@ Preserve [ADR-0015](../adr/0015-scanner-coverage.md) and all [six assurance clai
 Keep [sequential persistent acquisition](git-acquisition-feasibility.md) as the preferred candidate and the independently verified per-object reader as reference. Object-store efficiency on fixed immutable inputs merits separate authorisation. Bounded comparison reuse within one attempt is a narrower subsequent optimisation. Preserve every logical contribution and charge each use.
 
 **Subsequent result.** [B.3.11](git-inventory-binding.md) traced the selected inventory through hand-off, individual releases and evaluation. Five incomplete inventories passed the model. The owner specified the [required inventory scope](git-inventory-binding.md#decision-a--required-inventory-scope) for qualification and retained continuous source protection.
+
+[B.3.12](git-inventory-producers.md#decision-a--minimum-information-guarantees) identifies which original facts a verifier needs before names, events or proposals can disappear from every observation.
