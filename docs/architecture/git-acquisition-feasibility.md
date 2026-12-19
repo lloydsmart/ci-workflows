@@ -80,3 +80,5 @@ CPU includes the census and uses coarse [waited-child ticks](https://man7.org/li
 Preserve [every logical contribution](../adr/0015-scanner-coverage.md#coverage-requirements), including paths, modes, parent edges, fragments, ordinals, multiplicity and empty comparisons. Charge projected bytes on every use and preserve attempt boundaries. Each investigation requires separate owner authorisation.
 
 [B.3.10](git-inventory-authority.md) examined the first priority with a separate synthetic graph and the reference reader. It records the owner's qualification directions and the remaining gap between inventory selection and final evaluation.
+
+[B.3.17](scanner-scalability.md) examined the store and comparison priorities with the per-object reader. The effects of both changes with the persistent reader remain unknown.
