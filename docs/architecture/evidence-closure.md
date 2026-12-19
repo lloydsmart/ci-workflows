@@ -132,3 +132,5 @@ Under the [roadmap](../roadmap.md#implementation-phases), Phase B retains contra
 This closes B.3.14. No further general closure investigation is recommended. Neither decision authorises implementation, contract migration, live experiments, hosted admission or another investigation. Production execution and authoritative hosted acceptance remain unavailable.
 
 **Recommended next investigation, subject to separate owner authorisation.** Phase B.3.15 — Minimum credible versioned scanner and evidence contract. Issue #31 remains open.
+
+**Subsequent decision.** The owner adopted the [B.3.15 private compatibility target](scanner-evidence-contract.md) for qualification. The synthetic study left independent evidence closure and the consumer's final veto unproved.
