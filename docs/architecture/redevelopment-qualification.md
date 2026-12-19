@@ -71,6 +71,8 @@ Start in B with [the frozen snapshot cases](gitleaks-snapshot.md#pr-24-hosted-co
 
 ## Scale and performance
 
+[B.3.17](scanner-scalability.md) records local component measurements and the limits of the synthetic history and evidence models.
+
 Measure from **Phase B** onwards. Compare cold acquisition and verified restore, fresh and reused protected material, one and multiple workloads, and individual and batched operands on identical inputs. Distinguish model estimates from live measurements. Repeat locally and on authorised hosted profiles. Record revisions, corpus shape, cache state, sample counts, variation and failure paths. Carry the same measures through C–D, practical qualification in E, cutover and consumer integration.
 
 | Workload | Required demonstration |
