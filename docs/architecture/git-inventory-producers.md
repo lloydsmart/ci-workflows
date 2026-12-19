@@ -163,3 +163,5 @@ Under [strategy C](hosted-trust.md#when-can-a-task-be-ready), select immutable o
 Event intervals and snapshot duties, supported sender semantics and operation equivalence, and who can still act after authority loss could change the architecture. [Later qualification](../roadmap.md#implementation-phases) covers native enforcement and host proof in C, scanner and integration equivalence in D, scale and compatibility in E and authenticated consumer operation in G.
 
 **Recommended B.3.13, subject to separate owner authorisation.** Start with one protected synthetic operation and one irreversible release right. Investigate continuing custody, surviving rights to execute or create work, authority loss, cancellation and independently enforceable evidence closure. Later B.3 priorities remain provisional.
+
+**Subsequent result.** [B.3.13](operation-custody.md) identified when a surviving actor can enable execution without another enforceable authority check. The owner retained Candidate C as a conditional release specification and assigned native qualification to Phase C. Evidence closure and authoritative acceptance remain open.
