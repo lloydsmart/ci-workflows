@@ -69,6 +69,8 @@ Require a complete fresh attempt for retry. Repeat selection, scan and every rol
 
 [B.3.11](git-inventory-binding.md#decision-b--authority-and-acceptance-guarantees) requires independent verification of inventory authority and the complete decision through settlement. Its local model could distinguish equal records by object identity. Hosted jobs still need independent evidence of fresh issuance, publication origin and terminal status.
 
+Under [B.3.14](evidence-closure.md#decision-b--continuing-applicability-and-consumer-reliance), the consumer must authenticate the authorised gate's complete published decision and independently confirm that both its check and the enclosing workflow attempt finished successfully. Authoritative admission of a replacement attempt for the same operation ends earlier eligibility even if the replacement fails. Enforce continuing applicability at the first transfer or action that makes reliance irreversible.
+
 ## When can a task be ready?
 
 [Today's planner](../../src/core/planning/authority.ts) combines selected scope, authority and established controls. [B.1](synthetic-sessions.md#one-effective-workload) supplies all those controls synthetically to obtain ready tasks. The [job dependency contract](github-evidence.md#identity-and-scheduling) creates a timing problem. A worker depending on the plan cannot already have measured its live boundary when the planner publishes. Finishing a predecessor to expose outputs cannot preserve its live session for another job.
