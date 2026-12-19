@@ -33,6 +33,8 @@ The blocker list has a fixed order. Planning failure, a malformed four-channel i
 
 The evaluator freezes its result. The in-process text renderer accepts an issued aggregate and groups outcomes using fixed labels, registry capability names and counts. It groups reported findings separately from execution and gate outcomes. The machine record uses validated ordinal locations and identifiers. Diagnostics omit worker text, raw matches, environment values, arbitrary stdout and stderr. Evidence errors are sorted, normalised findings have a defined order and input delivery order has no effect on either representation. [Renderer](../../src/core/results/summary.ts) · [Evidence limits and schemas](execution-evidence.md)
 
+The internal v1 aggregate judges the evidence supplied to it. [B.3.14](evidence-closure.md) also requires the gate to establish evidence closure and bind outer delivery and integrity checks to the complete historical judgement. The consumer must independently verify publication, terminal success and continuing applicability. These guarantees remain outside the v1 evaluator.
+
 ## Integration hand-off
 
 | Phase | Evidence needed to use this contract operationally |
