@@ -116,15 +116,10 @@ function syntheticHost(reply: string): HostExchange {
     const lease = frame.split(" ")[1];
     const decision = decide(`held ${lease} ${unit} ${holder} ${observed}`);
     assert.match(decision, /^select /);
-    return [
-      "retired",
-      lease,
-      unit,
-      holder,
-      decision.split(" ")[4],
-      "populated_zero",
-      reply,
-    ].join(" ");
+    return {
+      terminal: `retired ${lease} ${unit} ${holder} ${decision.split(" ")[4]} populated_zero ${reply}`,
+      selection: "attempted",
+    };
   };
 }
 test("private provisioned bytes reach a native probe, with the real planner and independent aggregate expectation", async (t) => {
@@ -213,11 +208,10 @@ test("observations require the original attempt, numeric disposition and retirem
       assert.equal(result.delivery?.report.completion, "execution-error");
   }
   const f = await setup(t);
-  const stale: HostExchange = async (...args) =>
-    (await syntheticHost("exited 0 6f 65")(...args)).replace(
-      unit,
-      "b".repeat(32),
-    );
+  const stale: HostExchange = async (...args) => {
+    const reply = await syntheticHost("exited 0 6f 65")(...args);
+    return { ...reply, terminal: reply.terminal.replace(unit, "b".repeat(32)) };
+  };
   const result = await f.execute(stale);
   assert.equal(result.process.cleanup, "unconfirmed");
   assert.equal(result.host, undefined);
@@ -245,15 +239,10 @@ test("cancellation at the verified barrier withdraws without releasing", async (
       decide(`held ${lease} ${unit} ${holder} ${observed}`),
       "withdraw",
     );
-    return [
-      "retired",
-      lease,
-      unit,
-      holder,
-      "-",
-      "populated_zero",
-      "withdrawn - - -",
-    ].join(" ");
+    return {
+      terminal: `retired ${lease} ${unit} ${holder} - populated_zero withdrawn - - -`,
+      selection: "none",
+    };
   }, controller.signal);
   assert.equal(result.process.code, "cancelled");
   assert.equal(result.process.cleanup, "confirmed");
@@ -398,7 +387,10 @@ test("a mounted-runtime mismatch withdraws and retires the original reservation"
     assert.equal(decide(held), "withdraw");
     attempts++;
     assert.throws(() => decide(held), /reservation/);
-    return `retired ${lease} ${unit} ${holder} - populated_zero withdrawn - - -`;
+    return {
+      terminal: `retired ${lease} ${unit} ${holder} - populated_zero withdrawn - - -`,
+      selection: "none",
+    };
   });
   assert.equal(attempts, 1);
   assert.equal(result.process.code, "admission-refused");
@@ -477,31 +469,36 @@ test("materialisation refuses same-byte inode substitution and retains the repla
   assert.equal(await readFile(replaced, "utf8"), "original");
 });
 
-test("a transport deadline withdraws the held assignment before selection", async () => {
+test("a transport deadline withdraws the held assignment before selection", async (t) => {
   const childScript = `
     process.stdin.once("end", () => {
       process.stdout.end("held late\\nrefused\\n");
     });
     process.stdin.resume();
   `;
-  const host = privateHostExchange(() =>
-    spawn(process.execPath, ["-e", childScript], {
-      stdio: ["pipe", "pipe", "ignore"],
-    }),
-  );
-  // An uncooperative transport cannot authorise late release. Its stdin sees
-  // EOF at expiry while the independent holder can still deliver retirement.
-  let expired = false;
-  const deadline = performance.now() + 40;
+  const child = spawn(process.execPath, ["-e", childScript], {
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  const writes = t.mock.method(child.stdin, "write");
+  const end = t.mock.method(child.stdin, "end");
+  const host = privateHostExchange(() => child);
+  const held: string[] = [];
+  // The child only responds to EOF. The parent can still learn the identity
+  // but must suppress even a selectable answer after ending the pipe.
   const reply = await host(
     "prepare",
-    () => {
-      expired = performance.now() >= deadline;
-      return "withdraw";
+    (line) => {
+      held.push(line);
+      return "select late";
     },
-    deadline,
+    performance.now() + 40,
     new AbortController().signal,
   );
-  assert.equal(expired, true);
-  assert.equal(reply, "refused");
+  assert.equal(end.mock.callCount(), 1);
+  assert.equal(child.stdin.writableEnded, true);
+  assert.deepEqual(held, ["held late"]);
+  // Initial expiry may also have suppressed preparation.
+  const frames = writes.mock.calls.map((call) => call.arguments[0]);
+  if (frames.length) assert.deepEqual(frames, ["prepare\n"]);
+  assert.deepEqual(reply, { terminal: "refused", selection: "none" });
 });

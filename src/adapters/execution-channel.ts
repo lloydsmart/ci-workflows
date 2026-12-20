@@ -2,13 +2,17 @@ import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 
 type Client = ChildProcessByStdio<Writable, Readable, null>;
+export interface HostReply {
+  terminal: string;
+  selection: "none" | "attempted" | "write-error";
+}
 export type HostExchange = (
   prepare: string,
   decide: (held: string) => string,
   deadline: number,
   signal: AbortSignal,
   image?: Buffer,
-) => Promise<string>;
+) => Promise<HostReply>;
 
 // The trusted experiment driver supplies a fresh, privately connected client.
 // The workload never inherits either pipe. Require one terminal frame and EOF
@@ -23,10 +27,18 @@ export function privateHostExchange(connect: () => Client): HostExchange {
           : 1024;
       let pending = "";
       let terminal: string | undefined;
+      let selection: HostReply["selection"] = "none";
+      let withdrawn = false;
+      let failed = false;
       let held = false;
       let ended = false;
       let total = 0;
       const fail = () => {
+        if (failed) return;
+        // Ordinary withdrawal still needs late evidence. Failure is terminal
+        // even if tearing down the client synchronously emits more events.
+        failed = true;
+        withdrawn = true;
         client.unref();
         clearTimeout(timer);
         clearTimeout(cleanupTimer);
@@ -36,19 +48,22 @@ export function privateHostExchange(connect: () => Client): HostExchange {
         reject(new Error("host-observation-incomplete"));
       };
       const withdraw = () => {
-        if (!client.stdin.writableEnded) client.stdin.end();
+        if (withdrawn) return;
+        withdrawn = true;
+        if (client.stdin.writable) client.stdin.end();
       };
       const delay = Math.max(0, deadline - performance.now());
       const timer = setTimeout(withdraw, delay);
       const cleanupTimer = setTimeout(fail, delay + 5000);
       signal.addEventListener("abort", withdraw, { once: true });
-      client.once("error", fail);
+      client.on("error", fail);
       client.stdin.on("error", fail);
       client.stdout.on("error", fail);
       client.stdout.on("end", () => {
         ended = true;
       });
       client.stdout.on("data", (bytes: Buffer) => {
+        if (failed) return;
         total += bytes.length;
         if (
           total > limit ||
@@ -68,10 +83,20 @@ export function privateHostExchange(connect: () => Client): HostExchange {
           if (!held && line.startsWith("held ")) {
             held = true;
             try {
+              // Even after withdrawal the caller needs the held identities.
               const decision = decide(line);
-              if (!client.stdin.writableEnded)
-                client.stdin.write(`${decision}\n`);
+              const frame = `${decision}\n`;
+              if (withdrawn || signal.aborted || !client.stdin.writable)
+                withdraw();
+              else if (decision === "withdraw") client.stdin.write(frame);
+              else if (performance.now() < deadline) {
+                // A false return can mean buffered data. Never retry or
+                // revert to an unassigned reservation after this point.
+                selection = "attempted";
+                client.stdin.write(frame);
+              } else withdraw();
             } catch {
+              if (selection === "attempted") selection = "write-error";
               withdraw();
             }
           } else {
@@ -81,6 +106,7 @@ export function privateHostExchange(connect: () => Client): HostExchange {
         }
       });
       client.once("close", (code, sig) => {
+        if (failed) return;
         clearTimeout(timer);
         clearTimeout(cleanupTimer);
         signal.removeEventListener("abort", withdraw);
@@ -92,12 +118,16 @@ export function privateHostExchange(connect: () => Client): HostExchange {
           terminal === undefined
         )
           fail();
-        else resolve(terminal);
+        else resolve({ terminal, selection });
       });
       if (signal.aborted || performance.now() >= deadline) withdraw();
       else {
-        client.stdin.write(`${prepare}\n`);
-        if (image) client.stdin.write(image);
+        try {
+          client.stdin.write(`${prepare}\n`);
+          if (image && !withdrawn) client.stdin.write(image);
+        } catch {
+          fail();
+        }
       }
     });
 }

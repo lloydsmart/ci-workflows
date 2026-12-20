@@ -106,7 +106,7 @@ export async function executeInternalAssignment(
   let selected: EstablishedInvocation | undefined;
   let host: HostObservation | undefined;
   let delivery: ReportDelivery | undefined;
-  let received: { id: string; scopeId: string; producer: string } | undefined;
+  let proposed: { id: string; scopeId: string; producer: string } | undefined;
   let satisfied = false;
   let original:
     | {
@@ -192,7 +192,6 @@ export async function executeInternalAssignment(
               lease,
               activation: "",
               recovery: "",
-              assignment: "-",
             };
             const pending = () =>
               signal.aborted
@@ -277,7 +276,7 @@ export async function executeInternalAssignment(
                 !pending();
               if (!matches) return "withdraw";
               const expected = taskExpectation(final, task, planDigest);
-              session.assignment = planDigest([
+              session.candidate = planDigest([
                 "internal-release-v1",
                 lease,
                 activation,
@@ -288,7 +287,7 @@ export async function executeInternalAssignment(
                 target,
                 expected.scopeId,
               ]);
-              received = {
+              proposed = {
                 id: task.id,
                 scopeId: expected.scopeId,
                 producer: `execution/${activation}`,
@@ -298,11 +297,11 @@ export async function executeInternalAssignment(
                 lease,
                 activation,
                 recovery,
-                session.assignment,
+                session.candidate,
               ].join(" ");
             };
             started = true;
-            const line = await exchange(
+            const reply = await exchange(
               formatter
                 ? `shfmt ${lease} ${bytes.toString("hex")}\n${closure.bytes.toString("base64")}`
                 : `prepare ${lease} ${closure.bytes.toString("hex")} ${bytes.toString("hex")}`,
@@ -311,7 +310,7 @@ export async function executeInternalAssignment(
               signal,
             );
             const observation = readExecutionObservation(
-              line,
+              reply,
               session,
               pending(),
               options,
@@ -361,13 +360,13 @@ export async function executeInternalAssignment(
     },
   );
   selected ??= expectPlanningOutcome(independent, outcome);
-  if (received && original && process.cleanup === "confirmed") {
+  if (proposed && original && process.cleanup === "confirmed") {
     const completed =
       process.code === "exited" &&
       (!formatter || (mapped && mapped.code !== "tool-error"));
     host = {
       version: 1,
-      ...received,
+      ...proposed,
       status: completed
         ? "success"
         : process.code === "cancelled"
@@ -377,12 +376,12 @@ export async function executeInternalAssignment(
       coverage: null,
     };
     delivery = {
-      id: received.id,
-      producer: received.producer,
+      id: proposed.id,
+      producer: proposed.producer,
       report: {
         version: 1,
-        id: received.id,
-        scopeId: received.scopeId,
+        id: proposed.id,
+        scopeId: proposed.scopeId,
         ...(completed
           ? {
               completion: "completed" as const,

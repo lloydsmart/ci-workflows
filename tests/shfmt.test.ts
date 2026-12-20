@@ -151,7 +151,7 @@ test("unresolved dialect or applicable EditorConfig prevents host preparation", 
       offline,
       async () => {
         contacted = true;
-        return "refused";
+        return { terminal: "refused", selection: "none" };
       },
     );
     assert.equal(contacted, false);
