@@ -81,4 +81,4 @@ Preserve [every logical contribution](../adr/0015-scanner-coverage.md#coverage-r
 
 [B.3.10](git-inventory-authority.md) examined the first priority with a separate synthetic graph and the reference reader. It records the owner's qualification directions and the remaining gap between inventory selection and final evaluation.
 
-[B.3.17](scanner-scalability.md) examined the store and comparison priorities with the per-object reader. The effects of both changes with the persistent reader remain unknown.
+[B.3.17](scanner-scalability.md) examined the store and comparison priorities with the per-object reader. [B.3.18](bounded-scanner-acquisition.md) subsequently tested both with a reconstruction of the sequential reader.
