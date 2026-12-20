@@ -8,7 +8,7 @@ import type {
   ReportDelivery,
 } from "../core/results/evidence.ts";
 import type { RepositorySnapshot } from "../core/snapshot.ts";
-import type { HostExchange } from "./execution-channel.ts";
+import type { HostExchange, HostReply } from "./execution-channel.ts";
 import {
   readExecutionObservation,
   type Reservation,
@@ -166,14 +166,110 @@ export async function executeHistoryScanner(
   );
 }
 
+type ScannerTarget = {
+  key: string;
+  operand: { size: number; sha256: string };
+};
+
+// Snapshot and history share this single-operand decision and retirement
+// check. Provisioning, the private connection and coverage stay with the caller.
+export function scannerReservation(
+  lease: string,
+  { key, operand }: ScannerTarget,
+  manifestDigest: string,
+  work: WorkExpectation,
+  activations: Set<string>,
+  deadline: number,
+  signal: AbortSignal,
+  control?: "withdraw" | "output-limit",
+) {
+  const session: Reservation = { lease, activation: "", recovery: "" };
+  const pending = () =>
+    signal.aborted
+      ? ("cancelled" as const)
+      : performance.now() >= deadline
+        ? ("timeout" as const)
+        : undefined;
+  let verifiedHold = false;
+  const decide = (frame: string) => {
+    const [
+      kind,
+      id,
+      execution,
+      recovery,
+      tool,
+      gate,
+      source,
+      selected,
+      mountedObject,
+      ...extra
+    ] = frame.split(" ");
+    if (
+      session.activation ||
+      kind !== "held" ||
+      id !== lease ||
+      !execution ||
+      !recovery ||
+      !/^[0-9a-f]{32}$/.test(execution) ||
+      !/^[0-9a-f]{32}$/.test(recovery) ||
+      execution === recovery ||
+      [execution, recovery].some((v) => activations.has(v)) ||
+      !mountedObject ||
+      !/^[0-9a-f]{64}$/.test(mountedObject) ||
+      extra.length
+    )
+      throw new Error("scanner-held-mismatch");
+    activations.add(execution);
+    activations.add(recovery);
+    Object.assign(session, { activation: execution, recovery });
+    if (
+      tool !== imageTool.files[0].sha256 ||
+      gate !== scannerFilters.gate ||
+      source !== operand.sha256 ||
+      selected !== key
+    )
+      return "withdraw";
+    verifiedHold = true;
+    if (pending() || control === "withdraw") return "withdraw";
+    session.candidate = planDigest([
+      "scanner-release-v2",
+      mountedObject,
+      lease,
+      execution,
+      recovery,
+      manifestDigest,
+      work,
+      operand,
+    ]);
+    return ["select", lease, execution, recovery, session.candidate].join(" ");
+  };
+  function observe({ terminal, selection }: HostReply) {
+    const cut = terminal.lastIndexOf(" ");
+    const consumption = terminal.slice(cut + 1);
+    if (!["consumed", "incomplete"].includes(consumption))
+      throw new Error("scanner-witness-missing");
+    let summary: ReturnType<typeof readScannerSummary> | undefined;
+    const observation = readExecutionObservation(
+      { terminal: terminal.slice(0, cut), selection },
+      session,
+      pending(),
+      {
+        consumeOutput: (output) => {
+          summary = readScannerSummary(output, operand.size);
+        },
+      },
+      { stdout: Buffer.alloc(0), stderr: Buffer.alloc(256) },
+    );
+    return { ...observation, verifiedHold, consumption, summary };
+  }
+  return { decide, observe };
+}
+
 async function runOperands(
   inv: EstablishedInvocation,
   work: WorkExpectation,
   manifestDigest: string,
-  targets: readonly {
-    key: string;
-    operand: { size: number; sha256: string };
-  }[],
+  targets: readonly ScannerTarget[],
   closure: ReturnType<typeof takeScannerClosure>,
   exchange: HostExchange,
   signal: AbortSignal,
@@ -204,100 +300,27 @@ async function runOperands(
       closure.toolDigest,
       closure.runtimeDigest,
     ]);
-    const session: Reservation = {
-      lease,
-      activation: "",
-      recovery: "",
-      assignment: "-",
-    };
     const deadline = Math.min(end, performance.now() + 30000);
     if (performance.now() >= deadline) throw new Error("scanner-timeout");
-    const pending = () =>
-      signal.aborted
-        ? ("cancelled" as const)
-        : performance.now() >= deadline
-          ? ("timeout" as const)
-          : undefined;
-    let verifiedHold = false;
-    const terminal = await exchange(
+    const reservation = scannerReservation(
+      lease,
+      { key, operand },
+      manifestDigest,
+      work,
+      activations,
+      deadline,
+      signal,
+      control,
+    );
+    const reply = await exchange(
       `gitleaks ${lease} ${key}`,
-      (frame) => {
-        const [
-          kind,
-          id,
-          execution,
-          recovery,
-          tool,
-          gate,
-          source,
-          selected,
-          mountedObject,
-          ...extra
-        ] = frame.split(" ");
-        if (
-          session.activation ||
-          kind !== "held" ||
-          id !== lease ||
-          !execution ||
-          !recovery ||
-          !/^[0-9a-f]{32}$/.test(execution) ||
-          !/^[0-9a-f]{32}$/.test(recovery) ||
-          execution === recovery ||
-          [execution, recovery].some((v) => activations.has(v)) ||
-          !mountedObject ||
-          !/^[0-9a-f]{64}$/.test(mountedObject) ||
-          extra.length
-        )
-          throw new Error("scanner-held-mismatch");
-        activations.add(execution);
-        activations.add(recovery);
-        Object.assign(session, { activation: execution, recovery });
-        if (
-          tool !== imageTool.files[0].sha256 ||
-          gate !== scannerFilters.gate ||
-          source !== operand.sha256 ||
-          selected !== key
-        )
-          return "withdraw";
-        verifiedHold = true;
-        if (pending() || control === "withdraw") return "withdraw";
-        session.assignment = planDigest([
-          "scanner-release-v2",
-          mountedObject,
-          lease,
-          execution,
-          recovery,
-          manifestDigest,
-          work,
-          operand,
-        ]);
-        return ["select", lease, execution, recovery, session.assignment].join(
-          " ",
-        );
-      },
+      reservation.decide,
       deadline,
       signal,
       closure.bytes,
     );
-    const cut = terminal.lastIndexOf(" ");
-    const consumption = terminal.slice(cut + 1);
-    if (!["consumed", "incomplete"].includes(consumption))
-      throw new Error("scanner-witness-missing");
-    const count = summaries.length;
-    const observation = readExecutionObservation(
-      terminal.slice(0, cut),
-      session,
-      pending(),
-      {
-        consumeOutput: (output) => {
-          const summary = readScannerSummary(output, operand.size);
-          summaries.push(summary);
-          if (summary.code === "clean" || summary.code === "findings")
-            detected.add(ordinal);
-        },
-      },
-      { stdout: Buffer.alloc(0), stderr: Buffer.alloc(256) },
-    );
+    const observation = reservation.observe(reply);
+    const { verifiedHold, summary, consumption } = observation;
     if (observation.process.cleanup !== "confirmed")
       throw new Error("scanner-retirement-unconfirmed");
     if (!observation.original) {
@@ -320,10 +343,15 @@ async function runOperands(
       throw new Error("scanner-release-unconfirmed");
     }
     receipts.push(observation.original);
+    if (summary) {
+      summaries.push(summary);
+      if (summary.code === "clean" || summary.code === "findings")
+        detected.add(ordinal);
+    }
     if (consumption === "consumed" && observation.process.code === "exited")
       read.add(ordinal);
     consumed &&= consumption === "consumed";
-    if (observation.process.code !== "exited" || summaries.length !== count + 1)
+    if (observation.process.code !== "exited" || !summary)
       failures.push(observation.process.code);
   }
   const interpreted = normaliseScannerFindings(targets.length, summaries);

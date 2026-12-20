@@ -663,12 +663,10 @@ test("a scanner exit or consumption claim without the original retirement cannot
     "cache-only",
   );
   await assert.rejects(
-    executeSnapshotScanner(
-      inv,
-      snapshot,
-      supplied,
-      async () => "exited 0 consumed",
-    ),
+    executeSnapshotScanner(inv, snapshot, supplied, async () => ({
+      terminal: "exited 0 consumed",
+      selection: "none",
+    })),
     /scanner-retirement-unconfirmed/,
   );
 });
@@ -718,7 +716,7 @@ test("real historical hunk processing agrees with native Git mode on the control
             localToolCache(imageCache),
             "cache-only",
           ),
-          async () => "exited 0 consumed",
+          async () => ({ terminal: "exited 0 consumed", selection: "none" }),
           signal,
           scenario,
         ),

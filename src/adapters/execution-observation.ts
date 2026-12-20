@@ -5,6 +5,7 @@ import type {
   ProcessOutcome,
 } from "../core/process.ts";
 import { consumeProcessOutput } from "./process-lifecycle.ts";
+import type { HostReply } from "./execution-channel.ts";
 import { unavailable } from "./process.ts";
 
 export function unconfirmed(
@@ -26,7 +27,7 @@ export interface Reservation {
   lease: string;
   activation: string;
   recovery: string;
-  assignment: string;
+  candidate?: string;
 }
 
 function disposition(
@@ -93,13 +94,16 @@ function disposition(
 // Retirement is independent of both native status and parser acceptance.
 // Only a matching complete execution reaches the borrowed-output callback.
 export function readExecutionObservation(
-  line: string,
+  { terminal: line, selection }: HostReply,
   session: Reservation,
   pending: "cancelled" | "timeout" | undefined,
   options: ProcessOptions,
   capture: Capture,
 ): { process: ProcessOutcome; original?: Final } {
-  const { lease, activation, recovery, assignment } = session;
+  const { lease, activation, recovery } = session;
+  // Only the channel knows whether a prepared selection reached write().
+  const assignment = selection === "none" ? "-" : session.candidate;
+  if (!assignment) return { process: unconfirmed() };
   if (!activation && line === "refused")
     return { process: unavailable("admission-refused") };
   if (!activation && line === `incomplete ${lease} setup-failed`)
@@ -144,6 +148,8 @@ export function readExecutionObservation(
   }
   const original = { assignment, activation, recovery, empty };
   if (pending) return { process: confirmed(pending), original };
+  if (selection === "write-error")
+    return { process: confirmed("observation-incomplete"), original };
   return {
     process: disposition(cause, native, out, err, options, capture),
     original,
