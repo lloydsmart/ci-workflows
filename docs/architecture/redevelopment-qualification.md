@@ -73,6 +73,8 @@ Start in B with [the frozen snapshot cases](gitleaks-snapshot.md#pr-24-hosted-co
 
 [B.3.17](scanner-scalability.md) records local component measurements and the limits of the synthetic history and evidence models. [B.3.18](bounded-scanner-acquisition.md) distinguishes savings in physical Git work from the evidence still required for every logical contribution.
 
+[B.3.19](scalable-scanner-evidence.md) preserved one complete synthetic judgement, but ordinary coverage alone could exhaust a mandatory component. Measure scanner and ordinary coverage together, including charged refusals, simultaneous retention and reconstruction, peak working memory, independent recovery headroom and disposal. The owner must decide the supported range, acceptable refusal behaviour and any change to the illustrative ceilings from representative evidence.
+
 Measure from **Phase B** onwards. Compare cold acquisition and verified restore, fresh and reused protected material, one and multiple workloads, and individual and batched operands on identical inputs. Distinguish model estimates from live measurements. Repeat locally and on authorised hosted profiles. Record revisions, corpus shape, cache state, sample counts, variation and failure paths. Carry the same measures through C–D, practical qualification in E, cutover and consumer integration.
 
 | Workload | Required demonstration |
