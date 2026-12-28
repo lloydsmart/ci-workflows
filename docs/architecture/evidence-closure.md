@@ -1,5 +1,7 @@
 # Phase B.3.14 — Evidence closure and authoritative acceptance
 
+The [successor judgement design](selection-and-evidence.md#8-closure-and-judgement) and [restricted settlement comparison](restricted-comparison.md#7-settlement-and-correspondence) preserve these closure requirements and distinguish historical validity from current reliance.
+
 **Authoritative success is conditionally feasible within one independently bounded disposable Linux lifetime per protected execution role.** A producer can finish while its earlier correction is still in transit. A consumer can verify a sound result and lose approval before acting. The model assumed control over both gaps. Independent review also found that the corrected experimental implementation could ignore visible contradictions. It remains unqualified.
 
 On 19 December 2026 the owner accepted the corrected conditional conclusion and approved both decisions below for qualification.
@@ -130,6 +132,8 @@ Retain the reusable workflow and stable aggregate check. An external consumer mu
 Under the [roadmap](../roadmap.md#implementation-phases), Phase B retains contracts and feasibility. Phase C implements and qualifies generic native enforcement and independent recovery. Phase D integrates validators and scanning, Phase E qualifies scale and host compatibility, and Phase G covers hosted integration and authoritative consumer operation.
 
 This closes B.3.14. No further general closure investigation is recommended. Neither decision authorises implementation, contract migration, live experiments, hosted admission or another investigation. Production execution and authoritative hosted acceptance remain unavailable.
+
+The following recommendation records the position at the end of this investigation. See the [subsequent #31 disposition](https://github.com/lloydsmart/ci-workflows/issues/31#issuecomment-7917823030) and [remaining qualification](redevelopment-qualification.md#phase-b-consolidation).
 
 **Recommended next investigation, subject to separate owner authorisation.** Phase B.3.15 — Minimum credible versioned scanner and evidence contract. Issue #31 remains open.
 

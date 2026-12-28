@@ -2,7 +2,13 @@
 
 The owner accepted ADRs 0001–0010 on 2026-12-09. They govern implementation from Phase 0. The owner accepted ADR-0011 on 2026-12-10 after reviewing the PR #21 hosted qualification. The [architecture overview](../architecture/README.md) tracks open implementation questions.
 
-On 2026-12-12 the owner accepted ADR-0012 and the objectives and requirements in ADRs 0013–0015. Their proposed mechanisms require [feasibility evidence](../architecture/redevelopment-qualification.md) and a subsequent owner decision. ADRs 0007, 0009 and 0011 remain accepted with the extensions below. The reset grants no execution authority.
+On 2026-12-12 the owner accepted ADR-0012 and the objectives and requirements in ADRs 0013–0015. Those decisions reserved the mechanisms for subsequent review. ADRs 0007, 0009 and 0011 remain accepted with the extensions below. The reset grants no execution authority.
+
+## Phase B consolidation
+
+On 28 December 2026 the owner selected the [replacement design](../architecture/replacement-design.md), [shared migration](../architecture/selection-and-evidence.md) and [restricted analytical comparison](../architecture/restricted-comparison.md) as engineering references under ADRs 0012–0015. The [owner decisions](../architecture/redevelopment-qualification.md#owner-decisions) identify the scope and limits of each selection.
+
+ADR-0011 continues to govern isolation. The [staged progression exception](../roadmap.md#phase-b-progression-exception) preserves the original requirements and [outstanding proof](../architecture/redevelopment-qualification.md#feasibility-disposition). No mechanism is qualified for use by this selection.
 
 | ADR | Decision | Status |
 | --- | --- | --- |
@@ -18,6 +24,6 @@ On 2026-12-12 the owner accepted ADR-0012 and the objectives and requirements in
 | [0010](0010-release-adoption.md) | Release and adoption strategy | Accepted |
 | [0011](0011-execution-isolation.md) | Linux x64 execution isolation | Accepted |
 | [0012](0012-typescript-and-rust.md) | TypeScript coordinator and Rust execution backend | Accepted |
-| [0013](0013-execution-sessions.md) | Execution sessions, contracts and native evidence | Requirements approved, mechanisms proposed |
-| [0014](0014-native-distribution.md) | Native build, distribution and host compatibility | Requirements approved, mechanisms proposed |
-| [0015](0015-scanner-coverage.md) | Scanner coverage and execution scalability | Requirements approved, mechanisms proposed |
+| [0013](0013-execution-sessions.md) | Execution sessions, contracts and native evidence | Requirements approved, engineering reference selected for qualification |
+| [0014](0014-native-distribution.md) | Native build, distribution and host compatibility | Requirements approved, engineering reference selected for qualification |
+| [0015](0015-scanner-coverage.md) | Scanner coverage and execution scalability | Requirements approved, engineering reference selected for qualification |

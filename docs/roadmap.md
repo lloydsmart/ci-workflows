@@ -1,6 +1,18 @@
 # Implementation and adoption roadmap
 
-**Phase B continues with the [B.1 synthetic session model](architecture/synthetic-sessions.md) and completed [B.2b hosted feasibility series](architecture/hosted-evidence-results.md).** The owner accepted the hosted feasibility findings and approved [strategy C: select authority, then establish readiness](architecture/hosted-trust.md#when-can-a-task-be-ready) on 15 December 2026. Contract migration and implementation require separate review; production hosted acceptance remains closed. The [owner-approved direction](adr/0012-typescript-and-rust.md) preserves the TypeScript core and [ADR-0011 isolation](adr/0011-execution-isolation.md). Freeze the [PR #27 Python baseline](architecture/internal-execution.md#pr-27-hosted-completion). Defer further validator expansion. Production execution remains unavailable.
+**Phase B closeout.** On 28 December 2026 the owner selected the [replacement architecture](architecture/replacement-design.md) for subsequent qualification and approved the [staged progression exception](#phase-b-progression-exception). Phase C entry requires a separate owner decision.
+
+The [B.1 session model](architecture/synthetic-sessions.md), [B.2b hosted series](architecture/hosted-evidence-results.md), [scanner investigations](architecture/scalable-scanner-evidence.md), [runtime reuse assessment](architecture/runtime-reuse.md) and [host admission assessment](architecture/host-admission.md) support the design. The [shared migration](architecture/selection-and-evidence.md) follows [readiness strategy C](architecture/hosted-trust.md#when-can-a-task-be-ready), selected on 15 December 2026. The [evidence comparison](architecture/restricted-comparison.md) has restricted analytical scope.
+
+Retain the [qualification and decision conditions](architecture/redevelopment-qualification.md#phase-b-consolidation), [accepted Phase A direction](adr/0012-typescript-and-rust.md), [ADR-0011 isolation](adr/0011-execution-isolation.md) and [PR #27 Python freeze](architecture/internal-execution.md#pr-27-hosted-completion). Further validator expansion remains deferred. Production execution and hosted acceptance remain unavailable.
+
+## Phase B progression exception
+
+The owner accepted the investigation as sufficient to conclude architectural design for [#34](https://github.com/lloydsmart/ci-workflows/issues/34). **The original Phase B completion criterion below remains unchanged and has not been demonstrated in full.** Once the approved records have been applied and independently verified, the project may proceed to the decision on Phase C entry. This exception does not close #34 or start Phase C.
+
+The [six feasibility findings](architecture/redevelopment-qualification.md#feasibility-disposition) and [blocker register](architecture/redevelopment-qualification.md#blocker-register) retain the evidence due from the replacement. Sustainable host admission has a negative practical finding. Exact admission remains in force. Larger scanner histories, matched processing measurements and approved resource budgets remain outstanding. Preserve refusal on missing required evidence, independent recovery and the final consumer veto.
+
+The owner must separately authorise each implementation or experiment. No host, release, workload, optimisation or production use gains approval through this exception.
 
 ## Implementation phases
 
