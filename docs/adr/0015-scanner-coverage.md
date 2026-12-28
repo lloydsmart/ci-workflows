@@ -1,6 +1,6 @@
 # ADR-0015 — Scanner coverage and execution scalability
 
-**Owner-approved requirements** · 2026-12-12 · **Proposed mechanisms await feasibility evidence and owner approval**
+**Owner-approved requirements** · 2026-12-12 · **Engineering reference selected** · 2026-12-28
 
 ## Context
 
@@ -22,3 +22,17 @@ Prioritise reviewed upstream batch interfaces with explicit per-input processing
 Evaluate protected reuse of verified material in bounded [sessions](0013-execution-sessions.md) with independently retired workloads. Investigate persistent bounded Git object acquisition, efficient graph traversal and within-attempt reuse of verified objects and comparisons. Preserve all logical contributions when sharing physical reads. Keep Git acquisition outside the scanner. No cross-run verdict reuse follows.
 
 Review inappropriate upstream global exclusions for removal from trusted scanner configuration. Separate input skips from rule-specific detection semantics. Measure the resulting coverage and findings before proposing a policy change. Batch interfaces, evidence equivalence, exclusions and resource budgets remain open. [Scanner feasibility and acceptance](../architecture/redevelopment-qualification.md#scanner-equivalence)
+
+## Phase B scanner and evidence reference
+
+[Decisions C, D and F](../architecture/redevelopment-qualification.md#owner-decisions) select the scanner contract, restricted analytical reference and reliance requirements for qualification. Existing scanner coverage and refusal obligations remain in force.
+
+Retain the [adopted private compatibility target](../architecture/scanner-evidence-contract.md), original detector policy, unchanged v1 evaluator and independent scanner obligation.
+
+The [successor contract](../architecture/selection-and-evidence.md#6-original-scanner-inventory) requires pre-filter authority, complete original inventories, continuing sender custody, independently attributable worker and host accounts and at most one irreversible judgement over closed evidence.
+
+The [restricted comparison](../architecture/restricted-comparison.md#1-scope) distinguishes a one-contribution analytical construction, its empty-source branch, broader bounded logical comparisons and independently funded refusal.
+
+The larger-history dependency remains unresolved. Scale-1, batching, altered exclusions, changed consequential order and replacement witnesses require separate decisions and evidence.
+
+Retain the [deferred measurements](../architecture/redevelopment-qualification.md#scale-and-performance), complete historical controls and practical self-validation requirements.

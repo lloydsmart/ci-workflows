@@ -1,5 +1,7 @@
 # Phase B.3.13 — Operation custody and irreversible release
 
+This investigation records the original custody requirements. The [successor design](selection-and-evidence.md#6-original-scanner-inventory) specifies pre-filter authority, sender stages and continuing custody. The [native lifecycle](replacement-design.md#4-service-and-workload-lifecycle) retains the irreversible release obligation.
+
 **Candidate C is conditionally feasible within one protected disposable lifetime.** It assumes the host can check current authority and commit the exact workload in one indivisible action. The TypeScript model permits no failure between those steps. Whether native components can enforce that ordering when they fail independently remains unproved.
 
 On 19 December 2026 the owner accepted the independently corrected finding and approved both decisions below.
@@ -101,6 +103,8 @@ Retain [ADR-0011 isolation](../adr/0011-execution-isolation.md) with crun, deleg
 The evidence establishes no additional requirement for a dedicated service, database or cryptographic protocol. No production mechanism, service topology, protocol, persistence mechanism or cryptographic design was selected. For [sessions](../adr/0013-execution-sessions.md), [distribution and host admission](../adr/0014-native-distribution.md) and [scanner coverage](../adr/0015-scanner-coverage.md), the requirements remain approved and the mechanisms proposed. Qualify persistent Linux, WSL and hosted environments separately. Retain the [B.3.8 provider boundary](native-enforcement-feasibility.md#decision-b--provider-owned-infrastructure) for standard GitHub-hosted multi-CPU Linux VMs.
 
 Retain all [six assurance claims](../security.md#assurance-for-a-validation-result). Scanning proceeds independently even if planning fails. The [aggregate](aggregate-results.md) requires the selected in-process planner return, both comparison endpoints, independent policy provenance, settings per source, required support even on empty comparisons and separate scanner and host evidence for the same attempt.
+
+The following recommendation records the position at the end of this investigation. See the [subsequent #31 disposition](https://github.com/lloydsmart/ci-workflows/issues/31#issuecomment-7917823030) and [remaining qualification](redevelopment-qualification.md#phase-b-consolidation).
 
 **Recommended next investigation, subject to separate owner authorisation.** Phase B.3.14 — Evidence closure and authoritative acceptance. Investigate settlement of outstanding operations and deliveries, late contradictions, which earlier events must remain distinguishable, what observations cannot establish, what consumers must verify independently and when irreversible external reliance is justified. Issue #31 remains open.
 

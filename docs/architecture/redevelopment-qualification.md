@@ -4,6 +4,147 @@ Phase A records these acceptance criteria. [Phase B.1](synthetic-sessions.md) su
 
 Preserve the [security model](../security.md), [planning contract](validation-planning.md) and [aggregate rules](aggregate-results.md). For each claim record the responsible producer, expected observation, negative control, measured result, revision, release or build, host profile, attempt and remaining gap. Separate model tests, live observations and owner acceptance. Retain only bounded, secret-safe evidence. A missing proof blocks the affected required work. Submit any proposed change of guarantee with its justification and comparison evidence for an explicit owner decision.
 
+## Phase B consolidation
+
+On 28 December 2026 the owner approved decisions A–H for [#34](https://github.com/lloydsmart/ci-workflows/issues/34). The [ADR index](../adr/README.md#phase-b-consolidation) records the scope of the engineering selections. Existing contracts continue to govern until an authorised migration.
+
+### Owner decisions
+
+| Decision | Selection and boundary |
+| --- | --- |
+| A · Execution | Select the [four Linux x86-64 programmes](replacement-design.md#1-components-and-authority), independent recovery and [CIWP v2](replacement-design.md#6-private-communication). Require protection before the first commitment, including verifier acquisition. Retain fresh preparation as the reference. Qualify a protected serial pair separately. Overlap is excluded. |
+| B · Migration | Select the [Strategy C successor](selection-and-evidence.md#4-strategy-c). Separate selection and assignment from live readiness and single-use release. Preserve the direct planner return and unchanged v1 evaluator in their existing domain. Distributed identity needs prior independent authentication. |
+| C · Scanner | Retain [R4 and the R5 reference](scanner-evidence-contract.md), original detector policy, pre-filter authority, sender custody and [two attributable accounts](selection-and-evidence.md#7-processing-and-independent-accounts). Preserve all nine snapshot and fourteen history or outgoing controls. Scale-1 remains unadopted. |
+| D · Evidence | Select the [restricted analytical comparison](restricted-comparison.md#specification-and-review), full duplication and independently indexed separate comparison. Require pre-funded capacity, protected originals and independent settlement. Production storage, larger-history reliance and budgets remain open. |
+| E · Supply | Select the conditional [mixed-linkage build](replacement-design.md#7-native-dependencies-and-build-reference) and [signed distribution](replacement-design.md#8-distribution-and-correspondence) without consumer builds. Retain the prerequisites under B11 and B13. |
+| F · Reliance | Require [closed evidence](selection-and-evidence.md#8-closure-and-judgement), at most one consequential evaluation and at most one irreversible judgement. Require separate publication authority, authenticated delivery, successful gate and enclosing completion, then [consumer permission at irreversible use](selection-and-evidence.md#10-publication-and-consumer-reliance). |
+| G · Progression | Apply the [staged exception](../roadmap.md#phase-b-progression-exception) only after application and independent verification of the records. Carry every outstanding proof and refusal boundary forward. |
+| H · Authority | Keep publication, issue closure, Phase C entry, each implementation assignment, experiments, live qualification and operational adoption separately authorised. |
+
+The [roadmap completion criterion](../roadmap.md#implementation-phases) and original qualification requirements remain applicable.
+
+### Feasibility disposition
+
+| Topic | Evidence established | Required further proof |
+| --- | --- | --- |
+| Session isolation | Synthetic specification and historical controlled lifecycle, supervision and independent recovery evidence. | Replacement original controls, actual enforcement, failure propagation, independent recovery and safe serial admission. |
+| Protocol authentication | Bounded directed protocol, original-role and adverse delivery design. | Actual launcher, endpoint distribution, activation, credentials, handle installation, surviving-copy and hostile-peer controls. |
+| Runtime closures | Reviewed material, resolution, compatibility and continuing eligibility contract. | Effective static, dynamic and interpreted runtime correspondence, writer protection and executable-transition enforcement. |
+| Cross-job producer evidence | Controlled hosted delivery and attempt-reconciliation feasibility. | Independent authentication of actual producer and publication through adverse work, separate consumer, forks and final-check authority. |
+| Sustainable host admission | Analytical comparison and a negative practical finding. | Sustainable repeated exact admission, continuing eligibility, withdrawal and recovery on actual hosted, Linux and WSL environments. |
+| Scanner scaling | Bounded acquisition measurements and logical and physical analytical comparisons. | Matched detector and consumption-observation measurements, larger histories, complete self-validation and approved budgets. |
+
+The six topics have different evidence levels. The Phase B completion criterion has not been demonstrated in full.
+
+The owner approved staged progression because these demonstrations need replacement components and representative environments. The exception permits a decision on Phase C entry after records verification. It does not supply any of the missing evidence. Preserve the original assurance requirements, including refusal of unsupported required work. The [#31 measurement deferral](https://github.com/lloydsmart/ci-workflows/issues/31#issuecomment-7917823030) remains limited to its original scope.
+
+Establish the native foundation, isolation and protocol controls in [#35](https://github.com/lloydsmart/ci-workflows/issues/35)–[#37](https://github.com/lloydsmart/ci-workflows/issues/37). Repeat the controls through representative integrations in [#38](https://github.com/lloydsmart/ci-workflows/issues/38)–[#40](https://github.com/lloydsmart/ci-workflows/issues/40). Demonstrate scanner scale and budgets in [#41](https://github.com/lloydsmart/ci-workflows/issues/41) and sustainable host admission in [#42](https://github.com/lloydsmart/ci-workflows/issues/42). Retain the qualification gate before [cutover](https://github.com/lloydsmart/ci-workflows/issues/43) and prove authenticated hosted operation and consumer authority in [#44](https://github.com/lloydsmart/ci-workflows/issues/44).
+
+### Blocker register
+
+The following identifiers distinguish design decisions from actual supplier and qualification obligations.
+
+| ID | Disposition and refusal boundary | Minimum distinguishing evidence |
+| --- | --- | --- |
+| B01 | Prior physical reservation and recovery remain unproved. Refuse the affected route before first commitment. | #35 and #42 establish original enclosing allocation, real headroom and independent recovery through partial preparation and surviving requests. |
+| B02 | Final-owner exclusion remains unproved. Refuse routes retaining uncontrolled discretion. | #35–37 and #42 establish effective prevention through queued, delayed, restored and restarted actors. |
+| B03 | Irreversible release remains unproved. No authoritative payload release. | #36–37 exercise withdrawal, expiry, final-owner loss, delayed activation and unknown acknowledgement against the actual actuator. |
+| B04 | Protected launcher and peer separation remain unproved. No authenticated operational channel. | #35–37 verify manager copies, original processes, same-identity threats, credentials, descriptor substitution, surplus installation, cancellation and stalls. |
+| B05 | Runtime enforcement and original removal remain unproved. Unsupported profiles stay unavailable. | #36–40 demonstrate static, dynamic and interpreted closures, effective mappings, configuration, processing and retirement. |
+| B06 | Actual source authority and sender custody remain unproved. No consequential scope reliance. | #39 and #44 challenge coherent omissions, changed configuration, displaced roots, filtered proposals and late sender control. |
+| B07 | The restricted successor interpretation is specified analytically. The owner selected the independently reviewed restricted reference. Integrated behaviour remains unproved. | #37 and #39 preserve actual v1 behaviour, compare the common domain, isolate approved differences and reproduce scanner and external hand-off controls. |
+| B08 | Restricted admission, reconstruction and judgement are specified analytically. Supplier correspondence and integration remain outstanding. | #35, #37, #39 and #41 exercise partial histories, independent corrections, interruption, overflow, recovery and attempts at a second judgement. |
+| B09 | Authenticated hosted publication and terminal observation remain unavailable. | #44 demonstrates a pinned separate consumer, hostile-writer and fork controls, retained executions and conflicting terminal histories. |
+| B10 | Effective irreversible consumer veto remains unproved. An aggregate supplies no consequential grant. | #44 establishes exact current permission, withdrawal, supersession, expiry, acknowledgement loss and retrospective exposure at actual use. |
+| B11 | Verifier bootstrap and current release authority remain unproved. No unsupported activation. | #35, #42 and #44 establish earlier verifier protection, signer and status authority, competing inventories, rollback, aliases and withdrawal. |
+| B12 | Practical scanner range and economics remain unresolved. Larger history stays excluded. | #37, #39 and #41 establish matched processing and observation costs, complete self-validation, combined peaks and owner-approved budgets. |
+| B13 | Actual build closure, rights and clean installation remain unproved. No distributed release. | #35 and #42 verify exact locks, effective features, authenticated inputs, independent rebuilds, licensing, provenance and negative clean installs. |
+| B14 | Sustainable exact admission remains unproved. No replacement host is admitted. | #42 verifies successive hosted images and representative Linux and WSL environments under pressure, interruption, suspension and withdrawal. |
+| B15 | The owner selected the mechanisms in [decisions A–H](#owner-decisions). | Verify the applied ADRs, architecture, roadmap exception and qualification records against the decisions before accepting criterion 6 of #34. Issue closure remains separate. |
+| B16 | The owner selected the [role-specific build reference](replacement-design.md#7-native-dependencies-and-build-reference) conditionally for engineering. | In #35 and #42 authenticate the inputs, reconcile the builder and archive, and prove linkage, startup, ABI, rights, reproducibility and installation. |
+
+B07 and B08 are resolved only at restricted analytical scope. B16 is resolved as a design choice. B11 and B13 still require actual proof before reliance.
+
+### Evidence tests for the selected contracts
+
+Preserve all six [assurance claims](../security.md#assurance-for-a-validation-result).
+
+| Claim | Required falsifiers |
+| --- | --- |
+| Input completeness | Omitted original members, conflicting roots, changed candidate or policy capture, concealed outgoing proposals and altered comparison endpoints. |
+| Presentation completeness | Substituted originals, changed layout, resolver or provider, altered lookup, writable aliases, missing restrictions and inconsistent held observations. |
+| Consumption completeness | Missing original-object witness, short or split historical reads, false EOF, skipped input, duplicate attribution and unsupported empty cases. |
+| Validator semantics | Changed rule set, configuration, executable, environment, parser, exit interpretation, thresholds, multiplicity or unreviewed project behaviour. |
+| Execution completeness | Failed exec, cancellation, signal, lingering descendants, overflow, incomplete streams, lost recovery, delayed creation and missing independent retirement. |
+| Result completeness | Missing selected work or support, unexpected evidence, conflicting host account, unpaid admission, late correction, inconsistent seal, prior-attempt substitution and loss of consumer authority. |
+
+For the shared migration retain direct return recognition and independently established invocation. Require empty selections, complete omitted-work support, planning failure with scanner survival, per-target predicates, reason 30, historical entitlement, all six integrity discovery intervals and advisory integrity blocking.
+
+Retain all ten generic evidence errors and the distinction between incomplete and unobserved execution. Demonstrate a recognised matching generic result accompanied by an independent external hand-off failure.
+
+For the bounded evidence reference independently derive the original authority and actual observations, registered physical population, adverse alternatives, field order, supplied claim and required reconstruction.
+
+Challenge the eleven-parameter publication register, separately selected extent originals, eight-claim and eight-measurement ceilings, contingent grant order, physical-only relocation, changed original assertion, correction cutoffs, missing grants, reversed supplied lists and independently discovered admissions.
+
+Demonstrate that unsupported claims alone create no admission, unpaid debt or processing credit. A genuine unauthorised admission retains its admission, authority defect, settlement and applicable debt. Establish the difference between two observations of one receipt and distinct valid receipts. Exercise durable interruption, saturated ordinary delivery, continuing obligations and independent emergency exhaustion.
+
+Require actual earlier exclusion of unfunded additional effects. A favourable analytical population cannot establish a supplier's maximum liabilities.
+
+Require at most one consequential evaluation and at most one irreversible judgement. Preserve proved prevention and possible consumption. Material intervention after `P_final` permits no replacement basis. Exercise post-final prevention, uncertain consumption, historical judgement with veto, compact refusal and mandatory component failure. Preserve capacity after adverse judgement until independent disposal.
+
+### Historical scanner controls
+
+Reconcile each original scenario against fresh single-operand execution. Preserve acquisition order, tested identity, original releases, host evidence, detector processing, multiplicity, coverage and final gate disposition.
+
+| Snapshot control | Required distinction |
+| --- | --- |
+| Staged | Protected index differs from later working bytes. |
+| Unchanged | Equal snapshots retain full local validation and correct mode. |
+| Finding | Path-sensitive positive. |
+| Formatting | Independent formatter violation with clean scanner. |
+| Incomplete | Excluded non-empty `go.sum`. |
+| Planning | Invalid ordinary policy with independent scanning. |
+| Output limit | Capture exhaustion. |
+| Withdrawal | Prevention before release and retirement. |
+| Empty | Original empty-directory witness. |
+
+| History or outgoing control | Required distinction |
+| --- | --- |
+| Clean | Detector-shaped commit metadata excluded from detector input. |
+| Initial | Removed initial-only positive. |
+| Tag | Annotated tag and peeled commit. |
+| Rename | New pathname independently produces a finding. |
+| Historical policy | Historical policy material and incomplete processing. |
+| Tested | Detached tested commit independently due. |
+| Merge | Independent comparison with both parents. |
+| Outgoing | Proposed outgoing branch. |
+| Multiple | Force-shaped update, deletion and annotated tag. |
+| Compared | Distinct commits, equal trees and genuine empty comparison. |
+| Planning | Invalid ordinary configuration without loss of scanner. |
+| Incomplete | Excluded non-empty addition. |
+| Output limit | Reduced capture ceiling. |
+| Withdrawal | Cancellation and independently confirmed retirement. |
+
+For multiple updates, a same-attempt substituted manifest gives `malformed-host`, `malformed-report` and `error/malformed-report`. A stale attempt gives `unexpected-host`, `unexpected-report` and `missing/missing-host`. Both block with scanner evidence and scanner blockers, suppressing coverage and findings. Preserve [these separate controls](../../tests/git-history.test.ts) and the external hand-off veto with matching generic evidence in #37 and #44. Require #40 to reconcile #36’s dynamic-linking proof even with a static native validator.
+
+Retain the [snapshot evidence](gitleaks-snapshot.md), [history evidence](gitleaks-history.md) and [scanner contract](scanner-evidence-contract.md) as the historical references.
+
+### Measurement and progression
+
+Preserve the owner-approved partial deferral of criterion 5 of #31. Complete the [matched measurement programme](runtime-reuse.md#matched-measurement-programme) before adopting the corresponding optimisation.
+
+Measure cold acquisition and verified restore, original traversal, executable transfer, fresh setup, retained material, separable infrastructure reuse, detector processing, independent consumption observation, interpretation, retirement, recovery and adverse refusal.
+
+Record exact builds, policy, effective profiles, corpus composition, expected and processed units, repetitions, variation, omissions, findings and shared failures.
+
+Test whether setup dominates short workloads, whether retained material saves more than its verification and custody costs, whether observation or traversal dominates scanning and whether duplication, recovery or stranded capacity determines peak resources.
+
+Require simultaneous ordinary and scanner evidence, including substantial ordinary coverage with zero task rows. Reject throughput credit for omitted or unobserved processing.
+
+The restricted analytical reservation and the earlier illustrative 832 MiB reservation are not operational budgets. Practical limits require representative evidence and explicit owner approval.
+
+The exception preserves separate owner authority for progression, implementation, measurement and experiments.
+
 ## First Phase B task
 
 Specify the effective workload contract and model its state transitions in synthetic TypeScript tests before choosing a wire format. Use one invocation with two serial static workloads in one proposed session, a scanner in a separate session and a protected evaluator. Repeat with the planner missing. Model a hosted hand-off from the start.
@@ -30,7 +171,7 @@ Use focused synthetic probes in B where authorised. In C, repeat the controls ag
 
 ### Runtime closures and effective profiles
 
-[B.4.1](runtime-closures.md) extends the specification at design level. B.6 must review the shared contract and mechanism choices before implementation. Demonstrate these properties against the held originals in Phase C and repeat through the selected integrations in Phase D. Require explicit dynamic-linking evidence from #36 and reconcile it in #40 even if the ordinary native validator is static.
+[B.4.1](runtime-closures.md) extends the specification at design level. [Decisions A and B](#owner-decisions) select the lifecycle and migration for qualification. Demonstrate these properties against the held originals in Phase C and repeat through the selected integrations in Phase D. Require explicit dynamic-linking evidence from #36 and reconcile it in #40 even if the ordinary native validator is static.
 
 | Claim | Positive and adverse controls |
 | --- | --- |
@@ -55,7 +196,7 @@ In separate controls, disclose an outstanding harmful obligation just before jud
 
 ## Hosted producer authentication
 
-[Phase B.2 — #30](hosted-trust.md) records the [GitHub research](github-evidence.md), [synthetic controls](hosted-trust.md#synthetic-evidence), [non-privileged trial design](hosted-feasibility.md) and [completed synthetic feasibility results](hosted-evidence-results.md). The live series recorded 47 attempts, 44 accepted observations and three inconclusive controls, with no unexpected successful gates. Fixed direct delivery and independent attempt reconciliation are feasible under the reviewed fixture assumptions. Retained executions can acquire new service identities and current attempt labels, so freshness requires protected runtime evidence as well as service reconciliation. The owner accepted the feasibility findings and selected [strategy C](hosted-trust.md#when-can-a-task-be-ready) on 15 December 2026. Authoritative selection must remain distinct from established live worker readiness. Review the versioned shared contract migration and obtain implementation authority separately. Further live testing requires separate authorisation. Production hosted acceptance remains closed.
+[Phase B.2 — #30](hosted-trust.md) records the [GitHub research](github-evidence.md), [synthetic controls](hosted-trust.md#synthetic-evidence), [non-privileged trial design](hosted-feasibility.md) and [completed synthetic feasibility results](hosted-evidence-results.md). The live series recorded 47 attempts, 44 accepted observations and three inconclusive controls, with no unexpected successful gates. Fixed direct delivery and independent attempt reconciliation are feasible under the reviewed fixture assumptions. Retained executions can acquire new service identities and current attempt labels, so freshness requires protected runtime evidence as well as service reconciliation. The owner accepted the feasibility findings and selected [strategy C](hosted-trust.md#when-can-a-task-be-ready) on 15 December 2026. Authoritative selection must remain distinct from established live worker readiness. The owner selected the versioned migration in decision B. Implementation requires separate authority. Further live testing requires separate authorisation. Production hosted acceptance remains closed.
 
 During B, map each claim to a trusted source outside the reporting workload and test synthetic deliveries through the gate. Document the minimum permissions and the evidence accessible to fork and same-repository runs. Where separately authorised, check the proposed hand-off with controlled jobs. Complete consumer orchestration in G. Retain [ADR-0006](../adr/0006-actions-orchestration.md), including separate jobs, least privilege, no inherited secrets, no persisted checkout credentials and no standard-validation OIDC.
 
@@ -70,9 +211,9 @@ Investigate [GitHub's attempt-specific job records](https://docs.github.com/en/r
 
 ## Release and host qualification
 
-The [B.5 findings](host-admission.md) classify the [six identity dimensions](../adr/0014-native-distribution.md#host-admission-requirements). The owner accepted an analytical comparison only. Carry the [design blockers](host-admission.md#design-blockers) into [#34](https://github.com/lloydsmart/ci-workflows/issues/34). In C verify actual builds and in E repeat on ordinary image changes.
+The [B.5 findings](host-admission.md) classify the [six identity dimensions](../adr/0014-native-distribution.md#host-admission-requirements). The owner accepted an analytical comparison only. The [blocker register](#blocker-register) retains the [unresolved controls](host-admission.md#design-blockers) from #34. In C verify actual builds and in E repeat on ordinary image changes.
 
-- Rebuild from identified source, tools and locked inputs. Reconcile reviewed provenance, licences, notices and source for JS, native components and any generated or assembly helpers with the signed inventory. Explain and verify any non-identical output before accepting correspondence. On a clean target reject a changed byte, wrong architecture, mixed release, unverified signature and incomplete install. Demonstrate use without consumer compilation, Cargo, npm install or first-party Python.
+- Rebuild from identified source, tools and locked inputs. Reconcile reviewed provenance, licences, notices and source for JS, native components and any generated or assembly helpers with the signed inventory. Investigate every non-identical output. The [selected initial distribution](replacement-design.md#8-distribution-and-correspondence) requires independent byte-for-byte reproduction of the complete selected output set. A different correspondence rule requires separate review and approval. On a clean target reject a changed byte, wrong architecture, mixed release, unverified signature and incomplete install. Demonstrate use without consumer compilation, Cargo, npm install or first-party Python.
 - Keep exact admission in force. Compare candidate rules in observation only across successive hosted images. Change one property at a time, including runtime build, manager policy, kernel capability and live enforcement. Record false refusals and any unsafe admission. Unknown or missing mandatory evidence must refuse. Propose the exact pins, behavioural checks, requalification triggers and withdrawal procedure with the results. Require owner approval before broadening admission.
 - Qualify ordinary Linux and suitable WSL logins independently against the same required behaviours. Retain explicit unavailability on missing delegation, format isolation, recovery or other required controls. Demonstrate refusal without elevation or unrestricted fallback. Test another host adapter against the same portable core and contract fixtures without introducing host-specific types or redesigning the core.
 

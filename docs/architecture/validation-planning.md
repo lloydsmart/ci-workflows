@@ -1,5 +1,7 @@
 # Authority-aware validation planning
 
+The [selected Strategy C migration](selection-and-evidence.md#4-strategy-c) separates authoritative selection from live readiness. This record continues to describe the existing planner and its current domain.
+
 Phase 2D.2 produces an internal version 1 planning record. For a particular invocation it identifies the applicable targets, expected tasks and coverage the platform cannot supply. The repository-level secret scan has its own expectation. A planned invocation carries no execution status or findings. [Plan types and construction](../../src/core/planning/index.ts) · [Aggregate decision](../adr/0002-aggregate-result.md)
 
 ## Inputs and acquisition

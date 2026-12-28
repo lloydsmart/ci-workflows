@@ -1,5 +1,7 @@
 # Results and aggregate gate
 
+The [successor design](selection-and-evidence.md#5-generic-reconciliation-and-aggregate) preserves current generic reconciliation and adds separately versioned readiness and integrity assessments. The [private judgement](selection-and-evidence.md#8-closure-and-judgement) and consumer authority remain independent requirements.
+
 Phase 2E merged through PR #8. The shared core evaluates one complete attempt. A passing decision requires a valid plan, reliable evidence for each required ready task, satisfied coverage obligations, a completed independent scan under its trusted policy and intact evidence channels. The return is an internal version 1 contract. Both distributed entry points still expose only `about`. [Evaluator](../../src/core/results/index.ts) · [ADR-0002](../adr/0002-aggregate-result.md)
 
 ## Establishing the inputs

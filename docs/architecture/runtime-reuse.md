@@ -1,5 +1,7 @@
 # Phase B.4.2 — Protected runtime reuse and matched measurements
 
+The [session design](replacement-design.md#5-runtime-identity-and-serial-admission) retains fresh preparation, a conditional serial pair and separate overlap assessment. The matched measurement obligations below remain outstanding.
+
 **Fresh protected preparation and fresh single-operand execution remain the correctness references.** The owner retained a serial pair for subsequent qualification and accepted the matched measurement design for [#32](https://github.com/lloydsmart/ci-workflows/issues/32). Sharing might avoid repeated transfer and construction. It also adds custody, serial waiting and the risk of losing earlier work. Neither a net saving nor safe live reuse has been demonstrated. No optimisation, implementation, experiment, operational limit or production admission follows.
 
 ## What could be shared?
@@ -147,7 +149,7 @@ Correlate detector and witness by release and ordinal. Record process CPU, obser
 | Responsibility | Required evidence before reliance |
 | --- | --- |
 | [#33](https://github.com/lloydsmart/ci-workflows/issues/33) and [#42](https://github.com/lloydsmart/ci-workflows/issues/42) | Define sustainable admission, compatibility and continuing eligibility, then qualify actual hosts, updates, restart and withdrawal. Exact admission stands. |
-| [#34](https://github.com/lloydsmart/ci-workflows/issues/34) | Resolve the shared contract, strategy C migration, closure encoding, supply, topology, protected source lifetime, enforcement and evidence mechanisms for owner review. |
+| [#34](https://github.com/lloydsmart/ci-workflows/issues/34) | Record the selected [lifecycle, topology and supply reference](replacement-design.md), [shared migration](selection-and-evidence.md) and [restricted catalogue](restricted-comparison.md). Retain the [owner decisions](redevelopment-qualification.md#owner-decisions) and outstanding supplier, measurement and qualification requirements for closure encoding, protected source lifetime, enforcement and evidence. |
 | [#35](https://github.com/lloydsmart/ci-workflows/issues/35) and [#36](https://github.com/lloydsmart/ci-workflows/issues/36) | Establish independent capacity, recovery and lasting fences. Then prove protected materialisation, actual views, confinement, generic execution and mapping controls, single release and observation. |
 | [#37](https://github.com/lloydsmart/ci-workflows/issues/37) | Qualify supervision, reuse, failure propagation, retirement and evaluator integration. Supply matched transfer, setup, observation, teardown and recovery measurements. |
 | [#38](https://github.com/lloydsmart/ci-workflows/issues/38) and [#39](https://github.com/lloydsmart/ci-workflows/issues/39) | Reproduce frozen formatter and scanner controls respectively. Establish scanner equivalence, measure actual detector processing and independent observation and reconcile with #37 before adoption. |

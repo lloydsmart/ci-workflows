@@ -1,5 +1,7 @@
 # Verified tool provisioning
 
+The [replacement distribution design](replacement-design.md#8-distribution-and-correspondence) preserves fresh and restored verification and requires separate effective runtime correspondence. The current provisioner supplies no transitive runtime proof.
+
 Phase 3B merged through PR #10. On the Linux x64 Node 24 coordinator, a trusted platform integration selects an entry from the versioned tool catalogue and supplies a cache adapter and an acquisition policy. `cache-only` requires a verified cache hit. `allow-upstream` permits a request for the selected release asset when the cache is missing or contains incompatible bytes. The frozen platform descriptor binds the source, target, packaging and exact byte identities. The normal entry point checks descriptor eligibility before consulting the cache or opening a connection. Project dependency installation and a validator's own network access each require separate authority. [Platform catalogue and release review](tool-catalogue.md) · [Cache contract](tool-cache.md) · [Provisioning service](../../src/adapters/tool-provisioning.ts) · [Security model](../security.md)
 
 ## Controlled acquisition

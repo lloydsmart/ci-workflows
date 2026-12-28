@@ -1,6 +1,6 @@
 # ADR-0014 — Native build, distribution and host compatibility
 
-**Owner-approved requirements** · 2026-12-12 · **Proposed mechanisms await feasibility evidence and owner approval**
+**Owner-approved requirements** · 2026-12-12 · **Engineering reference selected** · 2026-12-28
 
 ## Context
 
@@ -27,6 +27,18 @@ Preserve the [exact synthetic profiles](../architecture/internal-execution.md#ho
 
 ## Proposals for Phase B
 
-Evaluate a release inventory with component digests and independent rebuild comparison. Settle build environment, linkage, packaging, signing and verification only after demonstrating correspondence and installation on clean hosts. A consumer-side build would shift provenance and compiler requirements into every run.
+The original investigation considered an inventory with component digests and independent rebuild comparison. Operational approval of the build environment, linkage, packaging, signing and verification still requires evidence of correspondence and installation on clean hosts. A consumer-side build would shift provenance and compiler requirements into every run.
 
 For ordinary hosted updates, compare successive images against the exact baseline. Classify each property as requiring an exact pin, a qualified compatibility rule with live checks, or recording only. Test changed and missing properties and define when to withdraw approval or repeat qualification. The classification and any broader admission require [owner review of the evidence](../architecture/redevelopment-qualification.md#release-and-host-qualification).
+
+## Phase B build and distribution reference
+
+The owner selected the conditional engineering reference under [decision E](../architecture/redevelopment-qualification.md#owner-decisions). This resolves B16 at design scope. The release and installation requirements above remain in force.
+
+The [native build reference](../architecture/replacement-design.md#7-native-dependencies-and-build-reference) specifies Linux x86-64 with dynamic GNU linkage for preparation, static PIE with musl for execution and independent recovery, and freestanding guest entry.
+
+The [distribution reference](../architecture/replacement-design.md#8-distribution-and-correspondence) combines a reproducible build-input projection and in-tree inventory with an independently authenticated external statement over the final commit and tree.
+
+Retain exact admission, the independently authorised verifier, current release eligibility and withdrawal requirements. Use a dedicated OpenSSH release policy, separate from the owner's GPG Git signing process.
+
+Builder reconciliation, exact dependency closure, redistribution rights, effective installed correspondence and clean consumer installation remain qualification obligations. Existing host evidence cannot qualify a replacement build.

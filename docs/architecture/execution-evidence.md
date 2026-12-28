@@ -1,5 +1,7 @@
 # Execution evidence
 
+The [selected evidence contract](selection-and-evidence.md#7-processing-and-independent-accounts) retains the existing generic evidence boundary, independently attributable scanner accounts and original-object consumption requirements. No successor reader is active.
+
 Phase 2E defines internal v1 evidence for a single attempt. Its tests exercise the evaluator with synthetic reports and independent host observations. The production catalogue contains declarations only. [Evidence schema](../../src/core/results/evidence-schema.ts) · [Reconciliation](../../src/core/results/evidence.ts) · [Aggregate decision](../adr/0002-aggregate-result.md)
 
 ## Identities and producers

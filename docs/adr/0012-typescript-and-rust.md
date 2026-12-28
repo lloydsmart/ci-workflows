@@ -24,4 +24,16 @@ After replacement qualification, remove all first-party executable Python depend
 
 A second planner or per-validator native integrations would duplicate trust decisions. A single privileged coordinator would expose repository handling to unnecessary authority. A portable core with a narrow execution boundary lets ordinary validators share the same machinery and other operating systems supply their own qualified adapters.
 
-This extends ADR-0007 to cover the native boundary and retains ADR-0011's crun and systemd isolation. [Sessions and evidence](0013-execution-sessions.md), [native distribution](0014-native-distribution.md) and [scanner coverage](0015-scanner-coverage.md) distinguish requirements from proposals. This decision opens no production or consumer path. [Redevelopment roadmap](../roadmap.md#implementation-phases)
+This extends ADR-0007 to cover the native boundary and retains ADR-0011's crun and systemd isolation. [Sessions and evidence](0013-execution-sessions.md), [native distribution](0014-native-distribution.md) and [scanner coverage](0015-scanner-coverage.md) retain their original requirements. This decision opens no production or consumer path. [Redevelopment roadmap](../roadmap.md#implementation-phases)
+
+## Phase B engineering reference
+
+The owner selected this engineering reference on 28 December 2026 under [decisions A and B](../architecture/redevelopment-qualification.md#owner-decisions).
+
+Retain the accepted TypeScript and Rust boundary. The [replacement design](../architecture/replacement-design.md#1-components-and-authority) separates preparation, execution, recovery and guest duties across `ci-prepare`, `ci-exec`, `ci-recover` and `ci-guest`, with a protected TypeScript coordinator and generic native enforcement.
+
+The [successor shared contract](../architecture/selection-and-evidence.md) preserves the current planner and evaluator within their existing domain and specifies separate versioned selection, readiness and evidence relationships.
+
+Keep the private native interface bounded and validator-independent. Preserve the experimental Python freeze, direct upstream integration, capability-driven discovery and removal of first-party executable Python only after replacement qualification.
+
+This decision confers no implementation or execution authority.

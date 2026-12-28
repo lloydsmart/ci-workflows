@@ -1,5 +1,7 @@
 # Phase B.3.15 — Scanner and evidence contract
 
+The original decisions below retain their historical scope. The [owner's subsequent #31 closeout](https://github.com/lloydsmart/ci-workflows/issues/31#issuecomment-7917823030) preserves this compatibility target and the outstanding measurements. The [successor design](selection-and-evidence.md) and [restricted comparison](restricted-comparison.md) have no operational effect.
+
 **Decision A — Private compatibility target.** The owner adopted the unchanged R4 normative profile and the exact sealed, independently reviewed R5 prototype for subsequent qualification. Keep the existing v1 evaluator unchanged behind a mandatory, separately versioned private evidence boundary. The written rules govern conformance. R5 and its controls serve as a reference. Refer any discrepancy to the owner before changing the rules.
 
 **Decision B — Scope and remaining qualification.** B.3.15 concludes when the reviewed documentation merges. B.3 and issue #31 remain open. All assurance requirements stand. This approval selects no production mechanism and makes no public API or wire-format commitment. Production admission, implementation, migration and B.3.16 work remain unauthorised. Hosted consumption remains unqualified.

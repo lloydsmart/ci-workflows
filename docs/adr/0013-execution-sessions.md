@@ -1,6 +1,6 @@
 # ADR-0013 — Execution sessions, contracts and native evidence
 
-**Owner-approved requirements** · 2026-12-12 · **Proposed mechanisms await feasibility evidence and owner approval**
+**Owner-approved requirements** · 2026-12-12 · **Engineering reference selected** · 2026-12-28
 
 ## Context
 
@@ -33,4 +33,18 @@ Apply the [six assurance questions](../security.md#assurance-for-a-validation-re
 
 ## Proposals for Phase B
 
-Compare a serial, attempt-scoped session with a fresh session per workload. Test whether a service pair can protect multiple separately held leaves and read-only runtime material. Model concurrent work separately before proposing overlap. Determine admission and reuse keys, lifetime limits, fault propagation, recovery ownership and the protocol from [contract tests and fault trials](../architecture/redevelopment-qualification.md). Service topology within these constraints, IPC encoding, guest design and cross-job authentication remain open.
+The investigation compared a serial, attempt-scoped session with fresh preparation for each workload. The [contract tests and fault trials](../architecture/redevelopment-qualification.md) must establish whether a service pair can protect separate leaves and read-only runtime material. Test admission and reuse keys, lifetime limits, fault propagation, recovery ownership and protocol behaviour. Model concurrent work separately before proposing overlap. Cross-job authentication still needs independent proof.
+
+## Phase B session and evidence reference
+
+The owner selected the lifecycle, Strategy C migration and judgement boundaries under [decisions A, B and F](../architecture/redevelopment-qualification.md#owner-decisions). The existing reader remains in force.
+
+The [replacement lifecycle](../architecture/replacement-design.md#4-service-and-workload-lifecycle) requires independently effective protection before the first commitment and verified original-control registration before controlled creation.
+
+Fresh preparation is the reference. A [protected serial pair](../architecture/replacement-design.md#5-runtime-identity-and-serial-admission) remains conditional on separate workload identity, retirement, interpretation, continuing eligibility and cumulative accounting. Overlap needs a separate decision.
+
+The [CIWP v2 protocol](../architecture/replacement-design.md#6-private-communication) distinguishes original material, message authority, actual admission, receipt generation and native effects.
+
+Apply the [selection migration](../architecture/selection-and-evidence.md#4-strategy-c) and [judgement requirements](../architecture/selection-and-evidence.md#8-closure-and-judgement) only under an approved complete version selection.
+
+The [restricted comparison](../architecture/restricted-comparison.md) supplies an analytical population and adverse accounting reference. Real interception, peer protection, independent recovery, continuing exclusion and physical backing remain unqualified.
