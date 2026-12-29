@@ -661,6 +661,8 @@ mod reservation {
         binding: Option<RecoveryBinding>,
         created: bool,
         first: Option<(Id, Option<(Id, u64)>)>,
+        // First known copy and time for contradictions only. Custody still uses first.
+        first_known: Option<(Id, u64)>,
         empty: Option<u64>, // Preserve the original for rechecks.
         // Repeating the original must not displace a distinct observation.
         latest_other_empty: Option<u64>,
@@ -869,10 +871,12 @@ mod reservation {
                         }
                     }
                     if let Some(holder) = e.retained_for(b) {
-                        let (first, original) = *c.first.get_or_insert((holder, acquisition));
+                        let (first, _) = *c.first.get_or_insert((holder, acquisition));
                         c.unidentified |= acquisition.is_none();
-                        conflict |= first != holder || c.empty.is_some() || c.reduced_before_scope
-                            || matches!((original, acquisition), (Some(a), Some(b)) if a != b);
+                        conflict |= first != holder || c.empty.is_some() || c.reduced_before_scope;
+                        if let Some(known) = acquisition {
+                            conflict |= *c.first_known.get_or_insert(known) != known;
+                        }
                     }
                 }
                 Fact::Empty(at) => {
@@ -904,7 +908,7 @@ mod reservation {
             if let Some((holder, copy)) = c.survivor {
                 conflict |= c.claimed || c.empty.is_some()
                     || matches!(c.first, Some((h, _)) if h != holder)
-                    || matches!(c.holding(), Some(h) if h.copy != copy)
+                    || matches!(c.first_known, Some((id, _)) if id != copy)
                     || (c.constrained && c.disposed.is_some())
                     || (c.exercise.is_some() && c.extinct.is_some());
             }
@@ -3269,5 +3273,130 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn retained_by(holder: Id) -> BootstrapEvidence {
+        let mut e = bootstrap();
+        e.retained = Some((origin().exchange, origin().endpoint, holder));
+        e
+    }
+
+    #[test]
+    fn repeated_acquisition_evidence_cannot_fill_a_possession_gap() {
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let known = Some((h.copy, h.at));
+        for history in [[None, known, known], [known, None, known], [known; 3]] {
+            let mut a = activated();
+            for acquisition in history {
+                note(&mut a, Fact::Originals(&e, acquisition));
+            }
+            cleared(&mut a);
+            outstanding(&a);
+            a.settlement(final_account());
+            if history.contains(&None) {
+                outstanding(&a);
+            } else {
+                reduced(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn a_gap_cannot_mask_conflicting_acquisitions() {
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let x = Some((h.copy, h.at));
+        for y in [Some((id(71), h.at)), Some((h.copy, 54))] {
+            for [first, next, last] in [
+                [None, x, y], [None, y, x], [x, None, y], [y, None, x],
+            ] {
+                let mut a = activated();
+                note(&mut a, Fact::Originals(&e, first));
+                note(&mut a, Fact::Originals(&e, next));
+                outstanding(&a);
+                note(&mut a, Fact::Originals(&e, last));
+                assert_quarantined_peak(&a);
+                cleared(&mut a);
+                a.settlement(final_account());
+                assert_quarantined_peak(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn an_unidentified_copy_still_has_a_known_holder() {
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let other = retained_by(startup().manager);
+        let gap = || Fact::Originals(&e, None);
+        let known = || Fact::Originals(&other, Some((h.copy, h.at)));
+        let live = || Fact::Survives(startup().manager, h.copy, Survival::Queued);
+        for [first, second] in [
+            [gap(), known()], [known(), gap()], [gap(), live()], [live(), gap()],
+        ] {
+            let mut a = activated();
+            note(&mut a, first);
+            outstanding(&a);
+            note(&mut a, second);
+            assert_quarantined_peak(&a);
+        }
+    }
+
+    #[test]
+    fn surviving_rights_and_known_copies_must_agree_in_either_order() {
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let known = || Fact::Originals(&e, Some((h.copy, h.at)));
+        for how in [Survival::Constrained, Survival::Queued] {
+            for copy in [h.copy, id(71)] {
+                let live = || Fact::Survives(h.holder, copy, how);
+                for [first, second] in [[live(), known()], [known(), live()]] {
+                    let mut a = activated();
+                    note(&mut a, Fact::Originals(&e, None));
+                    note(&mut a, first);
+                    outstanding(&a);
+                    note(&mut a, second);
+                    if copy == h.copy {
+                        outstanding(&a);
+                        cleared(&mut a);
+                        outstanding(&a);
+                    } else {
+                        assert_quarantined_peak(&a);
+                    }
+                    a.settlement(final_account());
+                    assert_quarantined_peak(&a);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unrelated_acquisitions_neither_set_nor_contradict_the_known_copy() {
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let o = origin();
+        let mut other = o;
+        other.grant.generation = id(71);
+        let stale = Endpoint { creation: id(71), ..o.endpoint };
+        let invalid = RecoveryExchange { request: Prior::Missing, ..o.exchange };
+        let mut a = activated();
+        note(&mut a, Fact::Originals(&e, None));
+        for _ in 0..2 {
+            for (source, retained) in [
+                (other, e.retained),
+                (o, Some((o.exchange, stale, h.holder))),
+                (o, Some((invalid, o.endpoint, h.holder))),
+                (o, None),
+            ] {
+                let unrelated = BootstrapEvidence { retained, ..e };
+                let fact = Fact::Originals(&unrelated, Some((id(71), h.at)));
+                a.bootstrap(binding(), Some((source, fact)));
+            }
+            possession(&mut a, h);
+            outstanding(&a);
+        }
+        possession(&mut a, Holding { copy: id(71), ..h });
+        assert_quarantined_peak(&a);
     }
 }
