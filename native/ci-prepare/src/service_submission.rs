@@ -660,6 +660,9 @@ mod reservation {
     struct Copies {
         binding: Option<RecoveryBinding>,
         created: bool,
+        // Keep the first known value of each field only to detect contradictions.
+        first_creator: Option<Id>,
+        first_credentials: Option<Id>,
         first: Option<(Id, Option<(Id, u64)>)>,
         // First known copy and time for contradictions only. Custody still uses first.
         first_known: Option<(Id, u64)>,
@@ -864,10 +867,17 @@ mod reservation {
             let mut conflict = false;
             match fact {
                 Fact::Originals(e, acquisition) => {
-                    if let Some((k, p)) = e.created {
-                        if k == o.exchange && p.endpoint.is_some() {
-                            conflict = p.endpoint != Some(o.endpoint);
-                            c.created |= !conflict;
+                    if let Some((_, actual)) = e.created.filter(|(k, _)| *k == o.exchange) {
+                        if actual.endpoint == Some(o.endpoint) {
+                            c.created = true;
+                            if let Some(id) = actual.creator {
+                                conflict |= *c.first_creator.get_or_insert(id) != id;
+                            }
+                            if let Some(id) = actual.credentials {
+                                conflict |= *c.first_credentials.get_or_insert(id) != id;
+                            }
+                        } else if actual.endpoint.is_some() {
+                            conflict = true;
                         }
                     }
                     if let Some(holder) = e.retained_for(b) {
@@ -3398,5 +3408,128 @@ mod tests {
         }
         possession(&mut a, Holding { copy: id(71), ..h });
         assert_quarantined_peak(&a);
+    }
+
+    fn creation(actual: Connection) -> BootstrapEvidence {
+        BootstrapEvidence { created: Some((origin().exchange, actual)), ..bootstrap() }
+    }
+
+    #[test]
+    fn gaps_cannot_hide_conflicting_actuals_without_designated_values() {
+        let c = binding().designated;
+        let designated = Connection { endpoint: c.endpoint, ..Connection::default() };
+        let b = RecoveryBinding { designated, ..binding() };
+        let creator = Connection { credentials: None, ..c };
+        let credentials = Connection { creator: None, ..c };
+        let x = Some(id(72));
+        for (gap, left, right) in [
+            (credentials, creator, Connection { creator: x, ..creator }),
+            (creator, credentials, Connection { credentials: x, ..credentials }),
+        ] {
+            for [first, last] in [[left, right], [right, left]] {
+                let mut a = activated();
+                for actual in [gap, first, first, gap] {
+                    a.bootstrap(b, Some((origin(), Fact::Originals(&creation(actual), None))));
+                    outstanding(&a);
+                }
+                a.bootstrap(b, Some((origin(), Fact::Originals(&creation(last), None))));
+                assert_quarantined_peak(&a);
+                note(&mut a, Fact::Originals(&bootstrap(), None));
+                note(&mut a, Fact::Empty(60));
+                a.settlement(final_account());
+                assert_quarantined_peak(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn conflicting_actuals_restore_the_peak_after_copy_disposal() {
+        let h = launcher();
+        let acquisition = Some((h.copy, h.at));
+        let retained = retained_by(h.holder).retained;
+        let c = binding().designated;
+        let creator = |value| Connection { creator: Some(id(value)), ..c };
+        let credentials = |value| Connection { credentials: Some(id(value)), ..c };
+        for (left, right, expected) in [
+            (c, creator(72), B::SuppliedFactsMatch),
+            (c, credentials(72), B::SuppliedFactsMatch),
+            (creator(72), creator(73), B::Contradiction),
+            (credentials(72), credentials(73), B::Contradiction),
+        ] {
+            let left = BootstrapEvidence { retained, ..creation(left) };
+            let right = BootstrapEvidence { retained, ..creation(right) };
+            assert_eq!(compare(binding(), left), expected);
+            assert_eq!(compare(binding(), right), B::Contradiction);
+            for [first, last] in [[left, right], [right, left]] {
+                let mut a = activated();
+                note(&mut a, Fact::Originals(&first, acquisition));
+                cleared(&mut a);
+                outstanding(&a);
+                a.settlement(final_account());
+                reduced(&a);
+                note(&mut a, Fact::Originals(&last, acquisition));
+                assert_quarantined_peak(&a);
+                possession(&mut a, h);
+                cleared(&mut a);
+                a.settlement(final_account());
+                assert_quarantined_peak(&a);
+                assert_eq!(a.history().assessment(), ExactCommitment);
+                assert_eq!(a.history().response(), StopUncertain);
+            }
+        }
+    }
+
+    #[test]
+    fn creation_requires_its_own_exchange_and_exact_endpoint() {
+        let o = origin();
+        let x = id(72);
+        let stale = RecoveryExchange { generation: x, ..o.exchange };
+        let reused = Endpoint { creation: x, ..o.endpoint };
+        let other = Endpoint { object: x, ..o.endpoint };
+        let wrong = Connection { creator: Some(x), credentials: Some(x), ..binding().designated };
+        for (source, exchange, actual) in [
+            (Origin { grant: Grant { generation: x, ..o.grant }, ..o }, o.exchange, wrong),
+            (Origin { exchange: stale, ..o }, o.exchange, wrong),
+            (Origin { endpoint: reused, ..o }, o.exchange, wrong),
+            (Origin { endpoint: other, ..o }, o.exchange, wrong),
+            (o, stale, wrong),
+            (o, o.exchange, Connection { endpoint: None, ..wrong }),
+        ] {
+            let e = BootstrapEvidence { created: Some((exchange, actual)), ..bootstrap() };
+            let mut a = activated();
+            a.bootstrap(binding(), Some((source, Fact::Originals(&e, None))));
+            note(&mut a, Fact::Empty(60));
+            a.settlement(final_account());
+            outstanding(&a);
+            note(&mut a, Fact::Originals(&bootstrap(), None));
+            a.settlement(final_account());
+            reduced(&a);
+            a.bootstrap(binding(), Some((source, Fact::Originals(&e, None))));
+            reduced(&a);
+        }
+
+        for endpoint in [reused, other] {
+            let mut a = activated();
+            let e = creation(Connection { endpoint: Some(endpoint), ..binding().designated });
+            note(&mut a, Fact::Originals(&e, None));
+            assert_quarantined_peak(&a);
+        }
+    }
+
+    #[test]
+    fn a_missing_inner_endpoint_does_not_hide_independent_possession() {
+        let mut a = activated();
+        let h = launcher();
+        let mut e = retained_by(h.holder);
+        e.created.as_mut().unwrap().1.endpoint = None;
+        note(&mut a, Fact::Originals(&e, Some((h.copy, h.at))));
+        cleared(&mut a);
+        a.settlement(final_account());
+        outstanding(&a);
+        let actual = Connection { endpoint: Some(origin().endpoint), ..Connection::default() };
+        note(&mut a, Fact::Originals(&creation(actual), None));
+        outstanding(&a);
+        a.settlement(final_account());
+        reduced(&a);
     }
 }
