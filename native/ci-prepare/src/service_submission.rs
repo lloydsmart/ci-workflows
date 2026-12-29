@@ -418,6 +418,17 @@ mod record {
             }
         }
 
+        // Only the independent earlier expectation can identify this offer.
+        pub(super) fn bound_recovery(&self, offer: super::Offer) -> bool {
+            matches!((self.basis, self.expected), (RequestBasis::BoundRequest, Some(p))
+                if p.offer == offer
+                    && matches!(p.authority, Prior::Earlier(_))
+                    && matches!(p.protection, Prior::Earlier(_))
+                    && matches!(p.custody, Prior::Earlier(_))
+                    && offer.operation == Operation::EstablishRecovery
+                    && matches!(offer.template, Template::CiRecover(_)))
+        }
+
         pub(super) fn exposure(&self) -> &Exposure {
             &self.exposure
         }
@@ -869,6 +880,168 @@ fn compare_startup(
         }
     }
     if missing { Incomparable } else { SuppliedPropertiesMatch }
+}
+
+// One synthetic T -> ci-recover class 1 request. Only its reverse class 2
+// response is in scope. The role designates the recovery main in this
+// fixture, without naming a future process or verified peer association.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RecoveryExchange {
+    offer: Offer,
+    request: Prior, // Earlier class 1 original, independent of the response.
+    coordinator: Id,
+    generation: Id, // Initiating connection generation.
+    exchange: Id,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Endpoint {
+    object: Id, // Original recovery end, never a descriptor number.
+    creation: Id, // Original creation event, even on reuse.
+}
+
+#[derive(Clone, Copy, Default)]
+struct Connection {
+    endpoint: Option<Endpoint>,
+    creator: Option<Id>, // Stable original process at creation.
+    credentials: Option<Id>, // Connection credentials in their namespace context.
+}
+
+#[derive(Clone, Copy)]
+struct RecoveryBinding {
+    exchange: RecoveryExchange,
+    designated: Connection,
+}
+
+// Independently attribute each act to the exchange and startup source.
+// Supply the actual startup identities and original endpoint at that act.
+#[derive(Clone, Copy)]
+struct BootstrapAct {
+    exchange: RecoveryExchange,
+    startup: Startup,
+    endpoint: Option<Endpoint>,
+}
+
+#[derive(Clone, Copy)]
+enum HandOff {
+    HeldBy(Id), // Original recipient process observed in possession.
+    NotDelivered, // Positive failure to reach the main. No claim about sends.
+    Unknown,
+}
+
+#[derive(Clone, Copy)]
+struct BootstrapSend {
+    act: BootstrapAct,
+    response: Id, // Original physical response, independent of its contents.
+    sender: Option<Id>, // Stable exercising process, never inferred from possession.
+    credentials_match_main: Option<bool>, // Separate comparison in context.
+}
+
+#[derive(Clone, Copy)]
+struct BootstrapEvidence {
+    created: Option<(RecoveryExchange, Connection)>,
+    delivery: Option<(BootstrapAct, HandOff)>,
+    // Independent target. Exchange alone cannot select a physical send.
+    response: Option<(RecoveryExchange, Id)>,
+    sent: Option<BootstrapSend>,
+    retained: Option<(RecoveryExchange, Endpoint, Id)>,
+}
+
+impl BootstrapEvidence {
+    // One extra holder, e.g. the launcher. None leaves custody unknown.
+    fn retained_for(&self, binding: RecoveryBinding) -> Option<Id> {
+        let (exchange, endpoint, holder) = self.retained?;
+        (matches!(exchange.request, Prior::Earlier(_))
+            && exchange == binding.exchange && Some(endpoint) == binding.designated.endpoint)
+            .then_some(holder)
+    }
+}
+
+#[must_use]
+#[derive(Debug, PartialEq, Eq)]
+enum BootstrapComparison {
+    SuppliedFactsMatch,
+    Contradiction,
+    Incomparable,
+}
+
+impl BootstrapComparison {
+    fn check<T: Eq>(&mut self, expected: Option<T>, actual: Option<T>) {
+        match (expected, actual) {
+            (Some(a), Some(b)) => {
+                if a != b {
+                    *self = Self::Contradiction;
+                }
+            }
+            _ if *self == Self::SuppliedFactsMatch => *self = Self::Incomparable,
+            _ => {}
+        }
+    }
+}
+
+// Supply None for missing, dependent or incomparable evidence, including
+// labels, credentials alone and self-reports. Keep originals separately.
+// No authentication, exclusive custody, closure or authority follows.
+fn compare_bootstrap(
+    history: &record::Record,
+    earlier: Option<RecoveryConstraint>,
+    original: Option<Startup>,
+    effective: Option<(Startup, RecoveryProperties)>,
+    binding: RecoveryBinding,
+    evidence: &BootstrapEvidence,
+) -> BootstrapComparison {
+    use BootstrapComparison::*;
+
+    let key = binding.exchange;
+    if !matches!(key.request, Prior::Earlier(_)) || !history.bound_recovery(key.offer) {
+        return Incomparable;
+    }
+    let mut result = SuppliedFactsMatch;
+    let expected = binding.designated;
+    let created = evidence.created.filter(|(k, _)| *k == key)
+        .map(|(_, c)| c).unwrap_or_default();
+    result.check(expected.creator, created.creator);
+    result.check(expected.credentials, created.credentials);
+    result.check(expected.endpoint, created.endpoint);
+    if result == Contradiction {
+        return result;
+    }
+
+    let Some(start) = original else { return Incomparable };
+    let e = history.exposure();
+    if history.assessment() != Assessment::ExactCommitment
+        || e.effect != Some(start.source.effect)
+        || e.first_job != Some(start.source.job)
+        || start.source.effect.offer != Some(key.offer)
+    {
+        return Incomparable;
+    }
+    match compare_startup(history, earlier, original, effective) {
+        StartupComparison::SuppliedPropertiesMatch => {}
+        StartupComparison::Contradiction => return Contradiction,
+        StartupComparison::Incomparable => result = Incomparable,
+    }
+
+    let related = |a: BootstrapAct| a.exchange == key && a.startup.source == start.source;
+    let delivery = evidence.delivery.filter(|(a, _)| related(*a));
+    let sent = evidence.sent.filter(|s| related(s.act)
+        && evidence.response == Some((key, s.response)));
+    // Keep comparing observed endpoints even if the designation has a gap.
+    let mut endpoint = expected.endpoint.or(created.endpoint);
+    for act in [delivery.map(|d| d.0), sent.map(|s| s.act)].iter().flatten() {
+        result.check(Some(start), Some(act.startup));
+        result.check(endpoint, act.endpoint);
+        endpoint = endpoint.or(act.endpoint);
+    }
+    let holder = match delivery {
+        Some((_, HandOff::NotDelivered)) => return Contradiction,
+        Some((_, HandOff::HeldBy(process))) => Some(process),
+        _ => None,
+    };
+    result.check(Some(start.main), holder);
+    result.check(Some(start.main), sent.and_then(|s| s.sender));
+    result.check(Some(true), sent.and_then(|s| s.credentials_match_main));
+    result
 }
 
 // Independent G3 reference for complete ordinary histories.
@@ -2204,5 +2377,283 @@ mod tests {
         }
         let collision = RecoveryProperties { exclusive: Some(false), group: None, ..p };
         assert_eq!(check(p, collision), Contradiction);
+    }
+
+    use super::{BootstrapAct, BootstrapComparison as B, BootstrapEvidence, BootstrapSend};
+    use super::{Connection, Endpoint, HandOff, RecoveryBinding, RecoveryExchange, compare_bootstrap};
+
+    fn binding() -> RecoveryBinding {
+        RecoveryBinding {
+            exchange: RecoveryExchange {
+                offer: offer(),
+                request: Prior::Earlier(id(59)),
+                coordinator: id(60),
+                generation: id(61),
+                exchange: id(62),
+            },
+            designated: Connection {
+                endpoint: Some(Endpoint { object: id(63), creation: id(64) }),
+                creator: Some(id(65)),
+                credentials: Some(id(66)),
+            },
+        }
+    }
+
+    fn bootstrap() -> BootstrapEvidence {
+        let exchange = binding().exchange;
+        let endpoint = Endpoint { object: id(63), creation: id(64) };
+        let created = Connection {
+            endpoint: Some(endpoint),
+            creator: Some(id(65)),
+            credentials: Some(id(66)),
+        };
+        let act = BootstrapAct { exchange, startup: startup(), endpoint: Some(endpoint) };
+        BootstrapEvidence {
+            created: Some((exchange, created)),
+            delivery: Some((act, HandOff::HeldBy(id(54)))),
+            response: Some((exchange, id(67))),
+            sent: Some(BootstrapSend {
+                act,
+                response: id(67),
+                sender: Some(id(54)),
+                credentials_match_main: Some(true),
+            }),
+            retained: None,
+        }
+    }
+
+    fn compare(b: RecoveryBinding, e: BootstrapEvidence) -> B {
+        compare_bootstrap(
+            &with_effect(), Some(constraint()), Some(startup()),
+            Some((startup(), properties())), b, &e,
+        )
+    }
+
+    #[test]
+    fn a_distinct_creator_and_a_retained_copy_do_not_identify_the_sender() {
+        let b = binding();
+        let mut e = bootstrap();
+        let launcher = b.designated.creator.unwrap();
+        assert_ne!(launcher, startup().main);
+        assert_eq!(compare(b, e), B::SuppliedFactsMatch);
+        e.retained = Some((b.exchange, b.designated.endpoint.unwrap(), launcher));
+        assert_eq!(e.retained_for(b), Some(launcher));
+        assert_eq!(compare(b, e), B::SuppliedFactsMatch);
+
+        // Same physical response, correct hand-off and matching credentials.
+        e.sent.as_mut().unwrap().sender = Some(launcher);
+        assert_eq!(compare(b, e), B::Contradiction);
+        e.delivery = None;
+        assert_eq!(compare(b, e), B::Contradiction);
+    }
+
+    #[test]
+    fn a_manager_copy_supplies_neither_main_possession_nor_exercise() {
+        let b = binding();
+        let mut e = bootstrap();
+        e.retained = Some((b.exchange, b.designated.endpoint.unwrap(), startup().manager));
+        assert_eq!(e.retained_for(b), Some(startup().manager));
+        assert_eq!(compare(b, BootstrapEvidence { delivery: None, ..e }), B::Incomparable);
+        e.sent = None;
+        assert_eq!(compare(b, e), B::Incomparable);
+        e.delivery = None;
+        assert_eq!(compare(b, e), B::Incomparable);
+    }
+
+    #[test]
+    fn an_interruption_is_distinct_from_observed_non_delivery() {
+        let b = binding();
+        let mut e = bootstrap();
+        let (act, _) = e.delivery.unwrap();
+        for sent in [e.sent, None] {
+            e.sent = sent;
+            e.delivery = Some((act, HandOff::Unknown));
+            assert_eq!(compare(b, e), B::Incomparable);
+            e.delivery = Some((act, HandOff::NotDelivered));
+            assert_eq!(compare(b, e), B::Contradiction);
+        }
+        e.delivery = Some((act, HandOff::HeldBy(id(68))));
+        assert_eq!(compare(b, e), B::Contradiction);
+    }
+
+    #[test]
+    fn substitutions_at_each_act_survive_gaps_elsewhere() {
+        let b = binding();
+        let e = bootstrap();
+        let x = id(68);
+        let c = b.designated;
+        let p = c.endpoint.unwrap();
+        for endpoint in [Endpoint { object: x, ..p }, Endpoint { creation: x, ..p }] {
+            let mut changed = e;
+            changed.created.as_mut().unwrap().1.endpoint = Some(endpoint);
+            assert_eq!(compare(b, changed), B::Contradiction);
+            let mut changed = BootstrapEvidence { sent: None, ..e };
+            changed.delivery.as_mut().unwrap().0.endpoint = Some(endpoint);
+            assert_eq!(compare(b, changed), B::Contradiction);
+            let mut changed = BootstrapEvidence { created: None, ..e };
+            changed.sent.as_mut().unwrap().act.endpoint = Some(endpoint);
+            assert_eq!(compare(b, changed), B::Contradiction);
+        }
+        for created in [
+            Connection { creator: Some(x), credentials: None, ..c },
+            Connection { credentials: Some(x), endpoint: None, ..c },
+        ] {
+            let changed = BootstrapEvidence { created: Some((b.exchange, created)), ..e };
+            assert_eq!(compare(b, changed), B::Contradiction);
+        }
+    }
+
+    #[test]
+    fn reused_labels_cannot_replace_original_process_evidence() {
+        let b = binding();
+        let e = bootstrap();
+        let s = e.sent.unwrap();
+        let a = startup();
+        let x = id(68);
+        for startup in [
+            Startup { service: x, ..a },
+            Startup { invocation: x, ..a },
+            Startup { executable: x, ..a },
+            Startup { main: x, ..a },
+        ] {
+            let act = BootstrapAct { startup, ..s.act };
+            let sent = Some(BootstrapSend { act, ..s });
+            assert_eq!(compare(b, BootstrapEvidence { sent, ..e }), B::Contradiction);
+            let delivery = Some((act, HandOff::HeldBy(a.main)));
+            assert_eq!(compare(b, BootstrapEvidence { delivery, ..e }), B::Contradiction);
+        }
+        for (sender, credentials_match_main, expected) in [
+            (None, Some(true), B::Incomparable),
+            (Some(a.main), None, B::Incomparable),
+            (Some(x), None, B::Contradiction),
+            (None, Some(false), B::Contradiction),
+        ] {
+            let sent = Some(BootstrapSend { sender, credentials_match_main, ..s });
+            assert_eq!(compare(b, BootstrapEvidence { sent, ..e }), expected);
+        }
+    }
+
+    #[test]
+    fn unrelated_adverse_accounts_cannot_contradict_this_exchange() {
+        let b = binding();
+        let k = b.exchange;
+        let e = bootstrap();
+        let x = id(68);
+        let mut wrong = e.sent.unwrap();
+        wrong.sender = Some(x);
+        for exchange in [
+            RecoveryExchange { request: Prior::Earlier(x), ..k },
+            RecoveryExchange { coordinator: x, ..k },
+            RecoveryExchange { generation: x, ..k },
+            RecoveryExchange { exchange: x, ..k },
+        ] {
+            let act = BootstrapAct { exchange, ..wrong.act };
+            let sent = Some(BootstrapSend { act, ..wrong });
+            assert_eq!(compare(b, BootstrapEvidence { sent, ..e }), B::Incomparable);
+            let delivery = Some((act, HandOff::NotDelivered));
+            assert_eq!(compare(b, BootstrapEvidence { delivery, ..e }), B::Incomparable);
+            let created = Some((exchange, Connection { creator: Some(x), ..b.designated }));
+            assert_eq!(compare(b, BootstrapEvidence { created, ..e }), B::Incomparable);
+        }
+        let sent = Some(BootstrapSend { response: x, ..wrong });
+        assert_eq!(compare(b, BootstrapEvidence { sent, ..e }), B::Incomparable);
+        wrong.act.startup.source.original = x;
+        assert_eq!(compare(b, BootstrapEvidence { sent: Some(wrong), ..e }), B::Incomparable);
+    }
+
+    #[test]
+    fn neither_agreement_nor_the_response_can_supply_an_earlier_original() {
+        let b = binding();
+        let e = bootstrap();
+        let mut stale = b.exchange;
+        stale.offer.request.generation = id(68);
+        for exchange in [
+            stale,
+            RecoveryExchange { request: Prior::Missing, ..b.exchange },
+            RecoveryExchange { request: Prior::Circular(id(67)), ..b.exchange },
+        ] {
+            let mut same = e;
+            same.created.as_mut().unwrap().0 = exchange;
+            same.delivery.as_mut().unwrap().0.exchange = exchange;
+            same.response.as_mut().unwrap().0 = exchange;
+            same.sent.as_mut().unwrap().act.exchange = exchange;
+            assert_eq!(compare(RecoveryBinding { exchange, ..b }, same), B::Incomparable);
+            same.created.as_mut().unwrap().1.creator = Some(id(68));
+            assert_eq!(compare(RecoveryBinding { exchange, ..b }, same), B::Incomparable);
+        }
+        for missing in [
+            BootstrapEvidence { created: None, ..e },
+            BootstrapEvidence { response: None, ..e },
+            BootstrapEvidence { sent: None, ..e },
+            BootstrapEvidence { delivery: None, ..e },
+        ] {
+            assert_eq!(compare(b, missing), B::Incomparable);
+        }
+        let designated = Connection { creator: None, ..b.designated };
+        assert_eq!(compare(RecoveryBinding { designated, ..b }, e), B::Incomparable);
+    }
+
+    #[test]
+    fn a_creator_discrepancy_survives_missing_startup_and_later_disputes() {
+        let b = binding();
+        let e = bootstrap();
+        let mut wrong = e;
+        wrong.created.as_mut().unwrap().1.creator = Some(id(68));
+        let mut unrelated = wrong;
+        unrelated.created.as_mut().unwrap().0.exchange = id(69);
+        let mut later = e;
+        later.sent.as_mut().unwrap().sender = Some(id(68));
+        later.delivery.as_mut().unwrap().1 = HandOff::NotDelivered;
+        let check = |r: &Record, evidence: &BootstrapEvidence| {
+            let seen = Some((startup(), properties()));
+            compare_bootstrap(r, Some(constraint()), None, seen, b, evidence)
+        };
+        let mut repeated = with_effect();
+        repeated.independent(Effect(consequence(), Some(id(8))));
+        for r in [submitted(transfer()), with_effect(), repeated] {
+            assert_eq!(check(&r, &e), B::Incomparable);
+            assert_eq!(check(&r, &wrong), B::Contradiction);
+            assert_eq!(check(&r, &unrelated), B::Incomparable);
+            assert_eq!(check(&r, &later), B::Incomparable);
+        }
+        let earlier = Record::new(BoundRequest);
+        assert_eq!(compare_bootstrap(&earlier, None, None, None, b, &wrong), B::Contradiction);
+        let mut stale = proposal();
+        stale.offer.request.generation = id(69);
+        for r in [
+            Record::new(MissingPriorEvidence),
+            Record::new(DependsOnThisService),
+            Record::bind(BoundRequest, None, Some(proposal())),
+            Record::bind(BoundRequest, Some(stale), Some(proposal())),
+        ] {
+            assert_eq!(check(&r, &wrong), B::Incomparable);
+        }
+    }
+
+    #[test]
+    fn use_the_exact_record_and_startup_even_with_matching_bootstrap_accounts() {
+        let b = binding();
+        let mut e = bootstrap();
+        let check = |r: &Record, observed, evidence: &BootstrapEvidence| {
+            compare_bootstrap(r, Some(constraint()), Some(startup()), observed, b, evidence)
+        };
+        let seen = Some((startup(), properties()));
+        let mut other = submitted(transfer());
+        other.independent(Effect(Act { disposition: id(68), ..consequence() }, Some(id(8))));
+        assert_eq!(check(&other, seen, &e), B::Incomparable);
+        let mut r = submitted(transfer());
+        r.observe(&JobAccepted);
+        assert_eq!(check(&r, seen, &e), B::Incomparable);
+        r.independent(Effect(consequence(), Some(id(8))));
+        assert_eq!(check(&r, seen, &e), B::SuppliedFactsMatch);
+        assert_eq!(check(&r, None, &e), B::Incomparable);
+        let gap = Some((startup(), RecoveryProperties { group: None, ..properties() }));
+        assert_eq!(check(&r, gap, &e), B::Incomparable);
+        let bad = Some((startup(), RecoveryProperties { dedicated: Some(false), ..properties() }));
+        assert_eq!(check(&r, bad, &BootstrapEvidence { sent: None, ..e }), B::Contradiction);
+        e.sent.as_mut().unwrap().sender = Some(id(68));
+        assert_eq!(check(&r, gap, &e), B::Contradiction);
+        r.independent(Effect(consequence(), Some(id(8))));
+        assert_eq!(check(&r, gap, &e), B::Incomparable);
     }
 }
