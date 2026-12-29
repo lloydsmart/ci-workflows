@@ -742,6 +742,135 @@ mod reservation {
     }
 }
 
+// Synthetic ci-recover startup only. Supply the earlier meaning of the
+// offer's activation_constraint independently of both later accounts.
+#[derive(Clone, Copy)]
+struct RecoveryConstraint {
+    offer: Offer,
+    image: Id, // Required ci-recover image, no future process or invocation.
+    properties: RecoveryProperties,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Principal {
+    FixedUnprivileged(Id),
+    Dynamic,
+    Privileged,
+}
+
+// None means missing or incomparable for that particular property.
+#[derive(Clone, Copy, Debug)]
+struct RecoveryProperties {
+    user: Option<Principal>,
+    group: Option<Principal>,
+    dedicated: Option<bool>,
+    exclusive: Option<bool>, // No unexpected occupants of the dedicated identity.
+    ambient_empty: Option<bool>,
+    bounding_empty: Option<bool>,
+    no_new_privileges: Option<bool>,
+    no_workload_delegation: Option<bool>,
+}
+
+// Independent attribution to one original startup. The whole manager
+// effect includes the actual offer and its request and association scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StartupSource {
+    effect: Act,
+    job: Id,
+    original: Id, // Reference to the original startup observation.
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Startup {
+    source: StartupSource,
+    // Actual identities, separately observed at this same startup.
+    manager: Id,
+    boot: Id,
+    service: Id,
+    invocation: Id,
+    image: Id,
+    executable: Id, // Original executable object, even at a reused path.
+    main: Id, // Stable kernel process identity, even at a reused PID.
+}
+
+#[must_use]
+#[derive(Debug, PartialEq, Eq)]
+enum StartupComparison {
+    SuppliedPropertiesMatch,
+    Contradiction,
+    Incomparable,
+}
+
+// One comparison only. Supply None for absent, dependent or incomparable
+// accounts, including a lookup by name, path or PID alone. Preserve all
+// originals separately. No authentication, activation or readiness follows.
+fn compare_startup(
+    history: &record::Record,
+    earlier: Option<RecoveryConstraint>,
+    original: Option<Startup>,
+    effective: Option<(Startup, RecoveryProperties)>,
+) -> StartupComparison {
+    use StartupComparison::*;
+
+    let (Some(terms), Some(start), Some((actual, observed))) = (earlier, original, effective)
+    else {
+        return Incomparable;
+    };
+    // Restrict comparison to an unambiguous recorded commitment and an
+    // independently identified effect and job. A reply supplies neither.
+    let e = history.exposure();
+    if history.assessment() != Assessment::ExactCommitment
+        || e.effect != Some(start.source.effect)
+        || e.first_job != Some(start.source.job)
+        || start.source.effect.offer != Some(terms.offer)
+        || actual.source != start.source
+    {
+        return Incomparable;
+    }
+    // Only after attribution can a substitution contradict this startup.
+    if start.manager != terms.offer.request.manager
+        || start.boot != terms.offer.request.boot
+        || start.image != terms.image
+        || actual != start
+    {
+        return Contradiction;
+    }
+
+    // A known violation on either side survives gaps elsewhere. Agreement
+    // cannot weaken the minimum for a fixed, dedicated recovery identity.
+    let required = terms.properties;
+    let mut missing = false;
+    for (a, b) in [(required.user, observed.user), (required.group, observed.group)] {
+        for principal in [a, b] {
+            match principal {
+                Some(Principal::FixedUnprivileged(_)) => {}
+                Some(_) => return Contradiction,
+                None => missing = true,
+            }
+        }
+        if a.is_some() && b.is_some() && a != b {
+            return Contradiction;
+        }
+    }
+    for p in [required, observed] {
+        for safeguard in [
+            p.dedicated,
+            p.exclusive,
+            p.ambient_empty,
+            p.bounding_empty,
+            p.no_new_privileges,
+            p.no_workload_delegation,
+        ] {
+            match safeguard {
+                Some(true) => {}
+                Some(false) => return Contradiction,
+                None => missing = true,
+            }
+        }
+    }
+    if missing { Incomparable } else { SuppliedPropertiesMatch }
+}
+
 // Independent G3 reference for complete ordinary histories.
 #[cfg(test)]
 fn g3(basis: RequestBasis, history: &[Observation]) -> Response {
@@ -1882,5 +2011,198 @@ mod tests {
             a.settlement(evidence);
             assert_quarantined_peak(&a);
         }
+    }
+
+    use super::{Principal, RecoveryConstraint, RecoveryProperties, Startup, StartupSource};
+    use super::{StartupComparison::*, compare_startup};
+
+    fn properties() -> RecoveryProperties {
+        RecoveryProperties {
+            user: Some(Principal::FixedUnprivileged(id(47))),
+            group: Some(Principal::FixedUnprivileged(id(48))),
+            dedicated: Some(true),
+            exclusive: Some(true),
+            ambient_empty: Some(true),
+            bounding_empty: Some(true),
+            no_new_privileges: Some(true),
+            no_workload_delegation: Some(true),
+        }
+    }
+
+    fn constraint() -> RecoveryConstraint {
+        RecoveryConstraint { offer: offer(), image: id(49), properties: properties() }
+    }
+
+    fn startup() -> Startup {
+        Startup {
+            source: StartupSource { effect: consequence(), job: id(8), original: id(50) },
+            manager: id(3),
+            boot: id(4),
+            service: id(51),
+            invocation: id(52),
+            image: id(49),
+            executable: id(53),
+            main: id(54),
+        }
+    }
+
+    fn with_effect() -> Record {
+        let mut r = submitted(transfer());
+        r.independent(Effect(consequence(), Some(id(8))));
+        r
+    }
+
+    #[test]
+    fn supplied_properties_can_match_without_a_reply_or_a_change_of_state() {
+        let mut a = committed(grant());
+        a.independent(Effect(consequence(), Some(id(8))));
+        let before = a.retained();
+        let r = a.history();
+        let result = compare_startup(
+            r, Some(constraint()), Some(startup()), Some((startup(), properties())),
+        );
+        assert_eq!(result, SuppliedPropertiesMatch);
+        assert_eq!(r.response(), StopUncertain);
+        assert_eq!(r.assessment(), ExactCommitment);
+        assert_eq!(a.fresh(), Fresh::Outstanding);
+        assert_eq!(a.retained(), before);
+    }
+
+    #[test]
+    fn a_reply_cannot_fill_gaps_or_choose_between_effects() {
+        let mut r = submitted(transfer());
+        r.observe(&JobAccepted);
+        let check = |r: &Record| {
+            assert_eq!(r.response(), ReportJobAcceptance);
+            let seen = Some((startup(), properties()));
+            assert_eq!(compare_startup(r, Some(constraint()), Some(startup()), seen), Incomparable);
+        };
+        check(&r);
+        r.independent(Effect(consequence(), None));
+        check(&r);
+        r.independent(Effect(consequence(), Some(id(8))));
+        check(&r);
+    }
+
+    #[test]
+    fn recycled_references_cannot_rebind_the_constraint_job_or_effect() {
+        let r = with_effect();
+        let t = constraint();
+        let s = startup();
+        let x = id(55);
+        let q = request();
+        let changed = |request| Offer { request, ..offer() };
+        for offer in [
+            changed(Request { original: x, ..q }),
+            changed(Request { correlation: x, ..q }),
+            changed(Request { manager: x, ..q }),
+            changed(Request { boot: x, ..q }),
+            changed(Request { association: x, ..q }),
+            changed(Request { generation: x, ..q }),
+            Offer { template: Template::CiRecover(x), ..offer() },
+            Offer { activation_constraint: x, ..offer() },
+        ] {
+            let other = Some(RecoveryConstraint { offer, ..t });
+            assert_eq!(compare_startup(&r, other, Some(s), Some((s, properties()))), Incomparable);
+        }
+        let effect = Act { observation: x, ..consequence() };
+        for source in [
+            StartupSource { job: x, ..s.source },
+            StartupSource { effect, ..s.source },
+            StartupSource { effect: Act { disposition: x, ..consequence() }, ..s.source },
+        ] {
+            let other = Startup { source, ..s };
+            let seen = Some((other, properties()));
+            assert_eq!(compare_startup(&r, Some(t), Some(s), seen), Incomparable);
+            assert_eq!(compare_startup(&r, Some(t), Some(other), seen), Incomparable);
+        }
+    }
+
+    #[test]
+    fn a_substitution_at_the_original_startup_is_attributable() {
+        let r = with_effect();
+        let t = Some(constraint());
+        let s = startup();
+        let x = id(56);
+        for actual in [
+            Startup { manager: x, ..s },
+            Startup { boot: x, ..s },
+            Startup { image: x, ..s },
+        ] {
+            let seen = Some((actual, properties()));
+            assert_eq!(compare_startup(&r, t, Some(s), seen), Contradiction);
+            assert_eq!(compare_startup(&r, t, Some(actual), seen), Contradiction);
+        }
+        // Even if a name, path or PID is reused, the original references
+        // must agree. The lookup labels themselves are omitted.
+        for actual in [
+            Startup { service: x, ..s },
+            Startup { invocation: x, ..s },
+            Startup { executable: x, ..s },
+            Startup { main: x, ..s },
+        ] {
+            let seen = Some((actual, properties()));
+            assert_eq!(compare_startup(&r, t, Some(s), seen), Contradiction);
+        }
+    }
+
+    #[test]
+    fn missing_accounts_and_unrelated_adverse_evidence_are_incomparable() {
+        let r = with_effect();
+        let t = Some(constraint());
+        let s = startup();
+        let seen = Some((s, properties()));
+        assert_eq!(compare_startup(&r, None, Some(s), seen), Incomparable);
+        assert_eq!(compare_startup(&r, t, None, seen), Incomparable);
+        assert_eq!(compare_startup(&r, t, Some(s), None), Incomparable);
+        let source = StartupSource { original: id(57), ..s.source };
+        let other = Startup { source, ..s };
+        let collision = RecoveryProperties { exclusive: Some(false), ..properties() };
+        assert_eq!(compare_startup(&r, t, Some(s), Some((other, collision))), Incomparable);
+    }
+
+    fn safeguards(value: Option<bool>) -> [RecoveryProperties; 6] {
+        let p = properties();
+        [
+            RecoveryProperties { dedicated: value, ..p },
+            RecoveryProperties { exclusive: value, ..p },
+            RecoveryProperties { ambient_empty: value, ..p },
+            RecoveryProperties { bounding_empty: value, ..p },
+            RecoveryProperties { no_new_privileges: value, ..p },
+            RecoveryProperties { no_workload_delegation: value, ..p },
+        ]
+    }
+
+    #[test]
+    fn require_both_fixed_principals_and_every_safeguard_independently() {
+        let r = with_effect();
+        let check = |properties, observed| {
+            let earlier = RecoveryConstraint { properties, ..constraint() };
+            compare_startup(&r, Some(earlier), Some(startup()), Some((startup(), observed)))
+        };
+        let p = properties();
+        let principals = |value| [
+            RecoveryProperties { user: value, ..p },
+            RecoveryProperties { group: value, ..p },
+        ];
+        for other in principals(Some(Principal::FixedUnprivileged(id(58)))) {
+            assert_eq!(check(p, other), Contradiction);
+            assert_eq!(check(other, p), Contradiction);
+        }
+        for bad in safeguards(Some(false)).iter().copied()
+            .chain(principals(Some(Principal::Dynamic)))
+            .chain(principals(Some(Principal::Privileged)))
+        {
+            assert_eq!(check(p, bad), Contradiction, "{bad:?}");
+            assert_eq!(check(bad, p), Contradiction, "{bad:?}");
+            assert_eq!(check(bad, bad), Contradiction, "{bad:?}");
+        }
+        for gap in safeguards(None).iter().copied().chain(principals(None)) {
+            assert_eq!(check(p, gap), Incomparable, "{gap:?}");
+            assert_eq!(check(gap, p), Incomparable, "{gap:?}");
+            assert_eq!(check(gap, gap), Incomparable, "{gap:?}");
+        }
+        let collision = RecoveryProperties { exclusive: Some(false), group: None, ..p };
+        assert_eq!(check(p, collision), Contradiction);
     }
 }
