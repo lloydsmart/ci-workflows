@@ -611,13 +611,101 @@ mod reservation {
         NeedsIndependentAssessment,
     }
 
+    use super::{BootstrapEvidence, Endpoint, RecoveryBinding, RecoveryExchange};
+
+    // Independently attribute every observation, including adverse ones.
+    // None at input denotes missing, dependent or incomparable evidence.
+    #[derive(Clone, Copy)]
+    pub(super) struct Origin {
+        pub grant: Grant,
+        pub exchange: RecoveryExchange,
+        pub endpoint: Endpoint,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) struct Holding {
+        pub holder: Id,
+        pub copy: Id, // Original acquisition, fresh even for the same process.
+        pub at: u64,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) enum Survival {
+        Usable,
+        Constrained, // Still held, even if exercise is prevented.
+        Queued,
+        Delayed,
+        Restored,
+    }
+
+    pub(super) enum Fact<'a> {
+        // Actual creation and historical possession are separate observations.
+        Originals(&'a BootstrapEvidence, Option<(Id, u64)>),
+        // Independent complete population at settlement. No extra copy
+        // ever held and no derived rights, including outstanding sends.
+        Empty(u64),
+        // Supply these after identifying the holding. Each time records
+        // when an independent observer had established the stated fact
+        // for that copy on the acquisition and settlement time scale.
+        // A later confirmation does not move the original observation.
+        Disposed(Holding, u64), // Independent irreversible disposal.
+        Extinct(Holding, u64), // All routes, including reuse and restoration.
+        // Positive continuing exposure on this endpoint, even if discovered
+        // without the earlier acquisition record. Supply the actual
+        // holder, copy and surviving exposure through settlement.
+        Survives(Id, Id, Survival),
+    }
+
+    #[derive(Default)]
+    struct Copies {
+        binding: Option<RecoveryBinding>,
+        created: bool,
+        first: Option<(Id, Option<(Id, u64)>)>,
+        empty: Option<u64>, // Preserve the original for rechecks.
+        // Repeating the original must not displace a distinct observation.
+        latest_other_empty: Option<u64>,
+        selected_empty: Option<u64>,
+        disposed: Option<u64>,
+        extinct: Option<u64>,
+        survivor: Option<(Id, Id)>,
+        constrained: bool,
+        exercise: Option<Survival>,
+        claimed: bool,
+        reduced_before_scope: bool,
+        unidentified: bool,
+    }
+
+    impl Copies {
+        fn holding(&self) -> Option<Holding> {
+            let (holder, Some((copy, at))) = self.first? else { return None };
+            Some(Holding { holder, copy, at })
+        }
+
+        fn clear(&self, at: u64) -> bool {
+            if self.binding.is_none() {
+                return true; // Original request-only fixture.
+            }
+            if !self.created || self.unidentified || self.survivor.is_some() {
+                return false;
+            }
+            if self.first.is_none() {
+                return self.empty == Some(at) || self.latest_other_empty == Some(at)
+                    || self.selected_empty == Some(at);
+            }
+            matches!((self.holding(), self.disposed, self.extinct),
+                (Some(h), Some(d), Some(e)) if h.at < d && h.at < e && d < at && e < at)
+        }
+    }
+
     #[must_use]
     pub(super) struct Account {
         grant: Grant,
         cover: Cover,
         record: Record,
         supported: bool,
+        ever_reduced: bool, // Survives loss of current custody evidence.
         disputed: bool,
+        copies: Copies,
     }
 
     impl Account {
@@ -666,7 +754,9 @@ mod reservation {
                 cover,
                 record: Record::bind(basis, Some(p), proposed),
                 supported: false,
+                ever_reduced: false,
                 disputed: false,
+                copies: Copies::default(),
             }
         }
 
@@ -711,7 +801,7 @@ mod reservation {
         // No status supplies fresh eligibility. Even a supported settlement
         // is provisional accounting only. Any suffix needs wider review.
         fn extend(&mut self) {
-            self.disputed |= self.supported;
+            self.disputed |= self.ever_reduced;
             self.supported = false;
         }
 
@@ -735,6 +825,95 @@ mod reservation {
             self.record.mark_recording_exhausted();
         }
 
+        // The first call fixes this charge's earlier designation even
+        // when the observation is missing. Supply it before settlement
+        // on this route. Further calls cannot replace it.
+        pub(super) fn bootstrap(
+            &mut self,
+            earlier: RecoveryBinding,
+            observation: Option<(Origin, Fact<'_>)>,
+        ) {
+            self.bootstrap_for(earlier, observation, None);
+        }
+
+        // For a time other than the original or freshest alternative,
+        // select it while supplying the observations or present its
+        // independent original again. The target alone proves nothing.
+        pub(super) fn bootstrap_for(
+            &mut self,
+            earlier: RecoveryBinding,
+            observation: Option<(Origin, Fact<'_>)>,
+            target: Option<u64>,
+        ) {
+            let c = &mut self.copies;
+            if c.binding.is_none() {
+                c.reduced_before_scope = self.ever_reduced;
+                self.supported = false;
+            }
+            let b = *c.binding.get_or_insert(earlier);
+            let Some((o, fact)) = observation else { return };
+            if o.grant != self.grant || o.exchange != b.exchange
+                || Some(o.endpoint) != b.designated.endpoint
+                || !matches!(o.exchange.request, Prior::Earlier(_))
+                || !self.record.bound_recovery(o.exchange.offer)
+            {
+                return;
+            }
+            let mut conflict = false;
+            match fact {
+                Fact::Originals(e, acquisition) => {
+                    if let Some((k, p)) = e.created {
+                        if k == o.exchange && p.endpoint.is_some() {
+                            conflict = p.endpoint != Some(o.endpoint);
+                            c.created |= !conflict;
+                        }
+                    }
+                    if let Some(holder) = e.retained_for(b) {
+                        let (first, original) = *c.first.get_or_insert((holder, acquisition));
+                        c.unidentified |= acquisition.is_none();
+                        conflict |= first != holder || c.empty.is_some() || c.reduced_before_scope
+                            || matches!((original, acquisition), (Some(a), Some(b)) if a != b);
+                    }
+                }
+                Fact::Empty(at) => {
+                    if *c.empty.get_or_insert(at) != at {
+                        c.latest_other_empty = c.latest_other_empty.max(Some(at));
+                    }
+                    if target == Some(at) {
+                        c.selected_empty = Some(at);
+                    }
+                    conflict = c.first.is_some();
+                }
+                Fact::Disposed(h, at) if c.holding() == Some(h) && h.at < at => {
+                    c.disposed.get_or_insert(at);
+                }
+                Fact::Extinct(h, at) if c.holding() == Some(h) && h.at < at => {
+                    c.extinct.get_or_insert(at);
+                }
+                Fact::Survives(holder, copy, how) => {
+                    let key = (holder, copy);
+                    conflict = *c.survivor.get_or_insert(key) != key;
+                    if matches!(how, Survival::Constrained) {
+                        c.constrained = true;
+                    } else {
+                        c.exercise.get_or_insert(how);
+                    }
+                }
+                _ => {}
+            }
+            if let Some((holder, copy)) = c.survivor {
+                conflict |= c.claimed || c.empty.is_some()
+                    || matches!(c.first, Some((h, _)) if h != holder)
+                    || matches!(c.holding(), Some(h) if h.copy != copy)
+                    || (c.constrained && c.disposed.is_some())
+                    || (c.exercise.is_some() && c.extinct.is_some());
+            }
+            self.supported &= !c.unidentified && c.survivor.is_none();
+            if conflict {
+                self.dispute();
+            }
+        }
+
         pub(super) fn settlement(&mut self, s: Settlement) {
             let e = self.record.exposure();
             let (_, sends, reply) = self.record.accounting_history();
@@ -747,8 +926,10 @@ mod reservation {
                 && matches!(last.when, Some((_, end)) if end < s.at)
                 && s.independent && s.irreversible_disposal
                 && s.external_copies_gone && s.rights_extinct;
-            self.disputed |= !consistent;
-            self.supported = consistent && !self.disputed;
+            self.copies.claimed = true;
+            self.disputed |= !consistent || self.copies.survivor.is_some();
+            self.supported = !self.disputed && self.copies.clear(s.at);
+            self.ever_reduced |= self.supported;
         }
     }
 }
@@ -2655,5 +2836,438 @@ mod tests {
         assert_eq!(check(&r, gap, &e), B::Contradiction);
         r.independent(Effect(consequence(), Some(id(8))));
         assert_eq!(check(&r, gap, &e), B::Incomparable);
+    }
+
+    use super::reservation::{Fact, Holding, Origin, Survival};
+
+    fn origin() -> Origin {
+        Origin {
+            grant: grant(),
+            exchange: binding().exchange,
+            endpoint: Endpoint { object: id(63), creation: id(64) },
+        }
+    }
+
+    fn launcher() -> Holding {
+        Holding { holder: id(65), copy: id(70), at: 55 }
+    }
+
+    fn final_account() -> Settlement {
+        Settlement { effect: Some(consequence()), job: Some(id(8)), at: 60, ..proof(grant()) }
+    }
+
+    fn activated() -> Account {
+        let mut a = committed(grant());
+        a.independent(Effect(consequence(), Some(id(8))));
+        a
+    }
+
+    fn note(a: &mut Account, fact: Fact<'_>) {
+        a.bootstrap(binding(), Some((origin(), fact)));
+    }
+
+    fn possession(a: &mut Account, h: Holding) {
+        let mut e = bootstrap();
+        e.retained = Some((origin().exchange, origin().endpoint, h.holder));
+        note(a, Fact::Originals(&e, Some((h.copy, h.at))));
+        assert_eq!(compare_bootstrap(
+            a.history(), Some(constraint()), Some(startup()),
+            Some((startup(), properties())), binding(), &e,
+        ), B::SuppliedFactsMatch);
+    }
+
+    fn cleared(a: &mut Account) {
+        note(a, Fact::Disposed(launcher(), 57));
+        note(a, Fact::Extinct(launcher(), 58));
+    }
+
+    fn reduced(a: &Account) {
+        assert_eq!(a.retained(), Some([16, 24]));
+        assert_eq!(a.fresh(), Fresh::NeedsIndependentAssessment);
+    }
+
+    fn outstanding(a: &Account) {
+        assert_eq!(a.retained(), Some([28, 36]));
+        assert_eq!(a.fresh(), Fresh::Outstanding);
+    }
+
+    #[test]
+    fn empty_observations_support_each_exact_settlement_in_either_order() {
+        for [first, second] in [[60, 61], [61, 60]] {
+            for at in [60, 61] {
+                let mut a = activated();
+                note(&mut a, Fact::Originals(&bootstrap(), None));
+                note(&mut a, Fact::Empty(first));
+                note(&mut a, Fact::Empty(second));
+                let s = Settlement { at, ..final_account() };
+                a.settlement(s);
+                reduced(&a);
+                note(&mut a, Fact::Empty(first));
+                note(&mut a, Fact::Empty(59));
+                a.settlement(s);
+                reduced(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_bound_observation_can_support_the_selected_interior_time() {
+        let s = final_account();
+        for matched in [false, true] {
+            let mut a = activated();
+            note(&mut a, Fact::Originals(&bootstrap(), None));
+            for at in [59, 62, 60, 61, 58, 62] {
+                let mut o = origin();
+                if !matched && at == s.at {
+                    o.endpoint.creation = id(71);
+                }
+                a.bootstrap_for(binding(), Some((o, Fact::Empty(at))), Some(s.at));
+            }
+            a.settlement(s);
+            if matched {
+                reduced(&a);
+            } else {
+                outstanding(&a);
+            }
+            a.settlement(Settlement { at: 63, ..s });
+            outstanding(&a);
+            a.local(Event::Reply(agreeing(accepted())));
+            assert_eq!(a.quarantined(), matched);
+        }
+    }
+
+    #[test]
+    fn identical_main_sender_does_not_settle_the_launcher_copy() {
+        let h = launcher();
+        for usable in [false, true] {
+            let mut a = activated();
+            possession(&mut a, h);
+            if usable {
+                note(&mut a, Fact::Survives(h.holder, h.copy, Survival::Usable));
+            } else {
+                cleared(&mut a);
+            }
+            outstanding(&a);
+            a.settlement(final_account());
+            if usable {
+                assert_quarantined_peak(&a);
+                assert_eq!(a.fresh(), Fresh::Quarantined);
+            } else {
+                reduced(&a);
+            }
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert_eq!(a.history().response(), StopUncertain);
+            assert_eq!(a.history().exposure().effect, Some(consequence()));
+            possession(&mut a, h); // Repeated reference to the original.
+            if usable {
+                assert_quarantined_peak(&a);
+            } else {
+                reduced(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn no_shortcut_from_missing_custody_or_a_missing_creation() {
+        let mut a = activated();
+        a.bootstrap(binding(), None);
+        a.settlement(final_account());
+        outstanding(&a);
+        note(&mut a, Fact::Originals(&bootstrap(), None));
+        a.settlement(final_account());
+        outstanding(&a);
+        note(&mut a, Fact::Empty(60));
+        a.settlement(final_account());
+        reduced(&a);
+
+        let o = origin();
+        let mut e = BootstrapEvidence { created: None, delivery: None, sent: None, ..bootstrap() };
+        let reused = Endpoint { creation: id(71), ..o.endpoint };
+        e.retained = Some((o.exchange, reused, id(65)));
+        note(&mut a, Fact::Originals(&e, None));
+        reduced(&a);
+        e.retained = Some((o.exchange, o.endpoint, id(65)));
+        note(&mut a, Fact::Originals(&e, None));
+        assert_quarantined_peak(&a);
+
+        let mut b = activated();
+        let gap = BootstrapEvidence { created: None, ..bootstrap() };
+        note(&mut b, Fact::Originals(&gap, None));
+        note(&mut b, Fact::Empty(60));
+        b.settlement(final_account());
+        outstanding(&b);
+
+        let mut c = activated();
+        let mut e = bootstrap();
+        e.retained = Some((origin().exchange, origin().endpoint, launcher().holder));
+        note(&mut c, Fact::Originals(&e, None));
+        cleared(&mut c);
+        c.settlement(final_account());
+        outstanding(&c);
+    }
+
+    #[test]
+    fn both_independent_facts_must_cover_the_exact_acquisition_in_time() {
+        let h = launcher();
+        let x = id(71);
+        for other in [
+            Holding { holder: x, ..h },
+            Holding { copy: x, ..h },
+            Holding { at: 54, ..h },
+            h,
+        ] {
+            for t in [55, 57, 60] {
+                for disposal in [false, true] {
+                    let mut a = activated();
+                    possession(&mut a, h);
+                    if disposal {
+                        note(&mut a, Fact::Extinct(h, 58));
+                        note(&mut a, Fact::Disposed(other, t));
+                    } else {
+                        note(&mut a, Fact::Disposed(h, 58));
+                        note(&mut a, Fact::Extinct(other, t));
+                    }
+                    a.settlement(final_account());
+                    if h == other && t == 57 {
+                        reduced(&a);
+                    } else {
+                        outstanding(&a);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unrelated_facts_neither_clear_nor_dispute_the_fixed_charge() {
+        let o = origin();
+        let k = o.exchange;
+        let p = o.endpoint;
+        let g = grant();
+        let h = launcher();
+        let x = id(71);
+        let mut stale = k;
+        stale.offer.request.generation = x;
+        for other in [
+            Origin { grant: Grant { owner: x, ..g }, ..o },
+            Origin { grant: Grant { allocation: x, ..g }, ..o },
+            Origin { grant: Grant { generation: x, ..g }, ..o },
+            Origin { grant: Grant { load: Load { prior: 0, ..g.load }, ..g }, ..o },
+            Origin { exchange: stale, ..o },
+            Origin { exchange: RecoveryExchange { request: Prior::Earlier(x), ..k }, ..o },
+            Origin { exchange: RecoveryExchange { coordinator: x, ..k }, ..o },
+            Origin { exchange: RecoveryExchange { generation: x, ..k }, ..o },
+            Origin { exchange: RecoveryExchange { exchange: x, ..k }, ..o },
+            Origin { endpoint: Endpoint { object: x, ..p }, ..o },
+            Origin { endpoint: Endpoint { creation: x, ..p }, ..o },
+        ] {
+            let mut a = activated();
+            possession(&mut a, h);
+            let changed = RecoveryBinding { exchange: other.exchange, ..binding() };
+            for f in [Fact::Empty(60), Fact::Disposed(h, 57), Fact::Extinct(h, 58)] {
+                a.bootstrap(changed, Some((other, f)));
+            }
+            a.settlement(final_account());
+            outstanding(&a);
+            cleared(&mut a);
+            a.settlement(final_account());
+            reduced(&a);
+            let live = Fact::Survives(h.holder, h.copy, Survival::Delayed);
+            a.bootstrap(changed, Some((other, live)));
+            a.bootstrap(binding(), None);
+            reduced(&a);
+        }
+    }
+
+    #[test]
+    fn no_self_binding_by_matching_accounts() {
+        let k = binding().exchange;
+        let mut stale = k;
+        stale.offer.activation_constraint = id(71);
+        for exchange in [
+            stale,
+            RecoveryExchange { request: Prior::Missing, ..k },
+            RecoveryExchange { request: Prior::Circular(id(71)), ..k },
+        ] {
+            let mut a = activated();
+            let b = RecoveryBinding { exchange, ..binding() };
+            let o = Origin { exchange, ..origin() };
+            let mut e = bootstrap();
+            e.created.as_mut().unwrap().0 = exchange;
+            a.bootstrap(b, Some((o, Fact::Originals(&e, None))));
+            a.bootstrap(b, Some((o, Fact::Empty(60))));
+            a.settlement(final_account());
+            outstanding(&a);
+        }
+    }
+
+    #[test]
+    fn continuing_exposure_survives_either_order_and_a_favourable_suffix() {
+        use Survival::*;
+        let h = launcher();
+        for how in [Usable, Constrained, Queued, Delayed, Restored] {
+            for late in [false, true] {
+                let mut a = activated();
+                let fact = Fact::Survives(h.holder, h.copy, how);
+                if late {
+                    possession(&mut a, h);
+                    cleared(&mut a);
+                    a.settlement(final_account());
+                    reduced(&a);
+                    note(&mut a, fact);
+                } else {
+                    note(&mut a, fact);
+                    possession(&mut a, h);
+                    a.settlement(final_account());
+                }
+                assert_quarantined_peak(&a);
+                cleared(&mut a);
+                a.settlement(final_account());
+                assert_quarantined_peak(&a);
+                assert_eq!(a.history().assessment(), ExactCommitment);
+            }
+        }
+    }
+
+    #[test]
+    fn a_queue_can_outlive_disposal_and_a_constrained_holder_can_lack_rights() {
+        let h = launcher();
+        let d = || Fact::Disposed(h, 57);
+        let r = || Fact::Extinct(h, 58);
+        for (how, compatible, contrary) in [
+            (Survival::Queued, d(), r()),
+            (Survival::Constrained, r(), d()),
+        ] {
+            let mut a = activated();
+            possession(&mut a, h);
+            note(&mut a, Fact::Survives(h.holder, h.copy, how));
+            note(&mut a, compatible);
+            outstanding(&a);
+            note(&mut a, contrary);
+            assert_quarantined_peak(&a);
+        }
+    }
+
+    #[test]
+    fn discovery_after_settlement_or_against_an_empty_account_restores_the_peak() {
+        for scoped in [false, true] {
+            let mut a = activated();
+            if scoped {
+                note(&mut a, Fact::Originals(&bootstrap(), None));
+                note(&mut a, Fact::Empty(60));
+            }
+            a.settlement(final_account());
+            reduced(&a);
+            possession(&mut a, launcher());
+            assert_quarantined_peak(&a);
+            cleared(&mut a);
+            a.settlement(final_account());
+            assert_quarantined_peak(&a);
+        }
+        let mut a = activated();
+        possession(&mut a, launcher());
+        note(&mut a, Fact::Empty(60));
+        assert_quarantined_peak(&a);
+    }
+
+    #[test]
+    fn another_acquisition_exceeds_this_single_copy_account() {
+        let h = launcher();
+        for extra in [Holding { copy: id(71), ..h }, Holding { holder: id(3), ..h }] {
+            for late in [false, true] {
+                let mut a = activated();
+                possession(&mut a, h);
+                if late {
+                    cleared(&mut a);
+                    a.settlement(final_account());
+                    reduced(&a);
+                }
+                possession(&mut a, extra);
+                assert_quarantined_peak(&a);
+                cleared(&mut a);
+                a.settlement(final_account());
+                assert_quarantined_peak(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn disposal_cannot_repair_a_broken_history() {
+        for lose in [Account::restart, Account::recording_lost] {
+            for late in [false, true] {
+                let mut a = activated();
+                possession(&mut a, launcher());
+                if late {
+                    cleared(&mut a);
+                    a.settlement(final_account());
+                    reduced(&a);
+                }
+                lose(&mut a);
+                assert_quarantined_peak(&a);
+                cleared(&mut a);
+                a.settlement(final_account());
+                assert_quarantined_peak(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn a_custody_gap_cannot_hide_a_reduction_from_a_late_effect() {
+        for scoped in [false, true] {
+            let mut a = committed(grant());
+            let s = proof(grant());
+            if scoped {
+                note(&mut a, Fact::Originals(&bootstrap(), None));
+                note(&mut a, Fact::Empty(60));
+                a.settlement(Settlement { at: 60, ..s });
+                reduced(&a);
+                a.settlement(Settlement { at: 61, ..s });
+            } else {
+                a.settlement(s);
+                reduced(&a);
+                a.bootstrap(binding(), None);
+            }
+            outstanding(&a);
+            a.independent(Effect(consequence(), Some(id(8))));
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert_quarantined_peak(&a);
+            for _ in 0..2 {
+                note(&mut a, Fact::Originals(&bootstrap(), None));
+                note(&mut a, Fact::Empty(60));
+                a.settlement(final_account());
+                assert_quarantined_peak(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn a_reply_after_a_gap_depends_on_actual_prior_reduction() {
+        for prior in [false, true] {
+            let mut a = activated();
+            possession(&mut a, launcher());
+            cleared(&mut a);
+            let s = final_account();
+            if prior {
+                a.settlement(s);
+                reduced(&a);
+            }
+            // Settlement at 58 lacks a strictly earlier extinction observation.
+            a.settlement(Settlement { at: 58, ..s });
+            outstanding(&a);
+            let reply = agreeing(accepted());
+            a.local(Event::Reply(reply));
+            assert_eq!(a.history().response(), ReportJobAcceptance);
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert_eq!(a.quarantined(), prior);
+            for _ in 0..2 {
+                cleared(&mut a);
+                a.settlement(Settlement { reply: Some(reply), at: 61, ..s });
+                if prior {
+                    assert_quarantined_peak(&a);
+                } else {
+                    reduced(&a);
+                }
+            }
+        }
     }
 }
