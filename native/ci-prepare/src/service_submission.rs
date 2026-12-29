@@ -69,6 +69,8 @@ enum Prior {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Proposal {
+    // Original ci-prepare actor, fixed in the earlier binding.
+    submitter: Id,
     offer: Offer,
     authority: Prior,
     protection: Prior,
@@ -159,8 +161,84 @@ enum Response {
     StopUncertain,
 }
 
+// Separate synthetic originals. Neither a local event nor an effect
+// establishes the instant of submission. Supply omissions explicitly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rights {
+    // Only this exact, irrevocably fixed effect, no residual choice.
+    Fixed(Id),
+    // A usable discretionary creation right, including restored copies.
+    Discretion(Id),
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Act {
+    observation: Id,
+    // Actual submitting actor and operation, including actual manager.
+    submitter: Option<Id>,
+    offer: Option<Offer>,
+    // Inclusive effective interval on the entry scale, None if unordered.
+    when: Option<(u64, u64)>,
+    // Independent claim of the applicable, still unspent authority and
+    // continuing protection at this act. Identity alone cannot prove it.
+    // A valid hand-off spends the grant. At an effect, None makes
+    // no new claim and supplies no proof of authority.
+    current: Option<Id>,
+    disposition: Id,
+    rights: Rights,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Independent {
+    Unresolved(Id),
+    // Earliest point at which the manager could act independently.
+    Actionable(Act),
+    // Separate actual manager consequence, even for an invalid request.
+    // Supply a job only if independently identified.
+    Effect(Act, Option<Id>),
+    // Earliest possible loss of this binding's final owner.
+    OwnerLost(Option<u64>),
+}
+
+#[derive(Default)]
+struct Exposure {
+    unresolved: Option<Id>,
+    submission: Option<Act>,
+    effect: Option<Act>,
+    first_job: Option<Id>,
+    // A repeated account could represent a distinct act, even if equal.
+    further: Option<Independent>,
+    overflow: bool,
+    repeated_submission: bool,
+    repeated_effect: bool,
+    withheld_here: bool,
+    rejection_seen: bool,
+    // Sticky even beyond the slots. Retain all originals separately.
+    matched_submission: bool,
+    unbound: bool,
+    fixed: Option<Id>,
+    discretion: Option<Id>,
+    unknown_rights: bool,
+    owner_lost: bool,
+    loss_bound: Option<u64>,
+}
+
+#[must_use]
+#[derive(Debug, PartialEq, Eq)]
+enum Assessment {
+    // No observation of the hand-off. Exercise remains possible.
+    Unresolved,
+    // Actual submission observed, possibly substituted or unauthorised.
+    // The original opportunity remains at least possibly consumed.
+    Unsupported,
+    // Historical evidence only. Covers no subsequent act.
+    ExactCommitment,
+}
+
 mod record {
     use self::Prefix::*;
+    use super::{Act, Assessment, Exposure, Independent, Rights};
     use super::{Event, Evidence, Job, Operation, Outcome, Prior, Proposal, RequestBasis};
     use super::{Response, SendEvidence, Sends, Template};
 
@@ -185,6 +263,8 @@ mod record {
         sends: Sends,
         first_reply: Option<Evidence>,
         prefix: Prefix,
+        exposure: Exposure,
+        met_terms: bool,
     }
 
     impl Record {
@@ -200,6 +280,8 @@ mod record {
                 sends: Sends::Zero,
                 first_reply: None,
                 prefix: Empty,
+                exposure: Exposure::default(),
+                met_terms: false,
             }
         }
 
@@ -242,6 +324,7 @@ mod record {
         pub(super) fn ingest(&mut self, event: &Event) {
             use super::Event::*;
 
+            self.exposure.withheld_here |= matches!(event, WithheldHere);
             // Count observed entries even after failure. An all-missing
             // first account still occupies the first position.
             if let SendEntered(send) = event {
@@ -254,6 +337,10 @@ mod record {
             // originals, including subsequent contradictions.
             if let Reply(evidence) = event {
                 self.first_reply.get_or_insert(*evidence);
+                self.exposure.rejection_seen |= [evidence.original, evidence.observed]
+                    .iter()
+                    .flatten()
+                    .any(|r| r.outcome == Outcome::Rejection);
             }
             self.prefix = match (&self.prefix, event) {
                 (Empty, WithheldHere) => Prevented,
@@ -261,6 +348,121 @@ mod record {
                 (Pending, Reply(evidence)) => self.attribute(evidence),
                 _ => Broken,
             };
+        }
+
+        fn covers(&self, act: Act) -> bool {
+            let (Some(p), Sends::One(send), Some((start, end)), Some(authority)) =
+                (self.expected, self.sends, act.when, act.current)
+            else {
+                return false;
+            };
+            self.matches_send(&send)
+                && p.authority == Prior::Earlier(authority)
+                && matches!(send.latest, Some(entry) if entry < start)
+                && start <= end
+                && end < p.expiry.min(p.offer.deadline)
+                && matches!(act.rights, Rights::Fixed(_))
+        }
+
+        pub(super) fn independent(&mut self, event: Independent) {
+            use Independent::*;
+
+            let (act, repeated) = match event {
+                Unresolved(reference) => {
+                    self.exposure.unresolved.get_or_insert(reference);
+                    return;
+                }
+                OwnerLost(earliest) => {
+                    let e = &mut self.exposure;
+                    e.loss_bound = if e.owner_lost {
+                        // None sorts first, preserving uncertainty.
+                        e.loss_bound.min(earliest)
+                    } else {
+                        earliest
+                    };
+                    e.owner_lost = true;
+                    return;
+                }
+                Actionable(act) => {
+                    let repeated = self.exposure.submission.is_some();
+                    self.exposure.repeated_submission |= repeated;
+                    if !repeated {
+                        // Check once. Later entry cannot repair a missing one.
+                        self.met_terms = self.covers(act) && self.exposure.effect.is_none();
+                        self.exposure.submission = Some(act);
+                    }
+                    (act, repeated)
+                }
+                Effect(act, job) => {
+                    let e = &mut self.exposure;
+                    let repeated = e.effect.is_some();
+                    e.repeated_effect |= repeated;
+                    e.effect.get_or_insert(act);
+                    e.first_job = e.first_job.or(job);
+                    (act, repeated)
+                }
+            };
+            let e = &mut self.exposure;
+            if repeated {
+                e.overflow |= e.further.is_some();
+                e.further.get_or_insert(event);
+            }
+            let bound = matches!(self.expected, Some(p)
+                if Some(p.offer) == act.offer && Some(p.submitter) == act.submitter);
+            e.matched_submission |= bound && matches!(event, Actionable(_));
+            e.unbound |= !bound;
+            match act.rights {
+                Rights::Fixed(id) => e.fixed = e.fixed.or(Some(id)),
+                Rights::Discretion(id) => e.discretion = e.discretion.or(Some(id)),
+                Rights::Unknown => e.unknown_rights = true,
+            }
+        }
+
+        pub(super) fn exposure(&self) -> &Exposure {
+            &self.exposure
+        }
+
+        pub(super) fn assessment(&self) -> Assessment {
+            let e = &self.exposure;
+            let Some(act) = e.submission else {
+                return Assessment::Unresolved;
+            };
+            let ordered = !e.owner_lost
+                || matches!((act.when, e.loss_bound), (Some((_, end)), Some(loss)) if end < loss);
+            // A subsequent effect cannot repair the hand-off. Even a
+            // consistent one still needs its own independent accounting.
+            let consistent = match e.effect {
+                None => true,
+                Some(effect) => {
+                    effect.observation != act.observation
+                        && effect.current.is_none()
+                        && effect.rights == act.rights
+                        && matches!((act.when, effect.when),
+                            (Some((_, end)), Some((a, b))) if end < a && a <= b)
+                }
+            };
+            let reply = self.first_reply.and_then(|r| r.original);
+            let job_agrees = match (e.first_job, reply) {
+                (Some(job), Some(r)) => r.job == Job::Identified(job),
+                _ => true,
+            };
+            if self.met_terms
+                && e.matched_submission
+                && consistent
+                && job_agrees
+                && !e.unbound
+                && ordered
+                && !matches!(self.prefix, Broken)
+                && e.unresolved.is_none()
+                && !e.repeated_submission
+                && !e.repeated_effect
+                && e.discretion.is_none()
+                && !e.unknown_rights
+            {
+                Assessment::ExactCommitment
+            } else {
+                Assessment::Unsupported
+            }
         }
 
         #[cfg(test)]
@@ -319,6 +521,8 @@ mod tests {
     use super::{Observation, RequestBasis, Response, g3};
     use super::{Observation::*, RequestBasis::*, Response::*};
     use super::{Offer, Operation, Prior, Proposal, SendEvidence, Sends, Template};
+    use super::{Act, Assessment::*, Independent, Rights};
+    use Independent::{Actionable, Effect, OwnerLost};
 
     fn id(value: u64) -> Id {
         Id::new(value).unwrap()
@@ -347,6 +551,7 @@ mod tests {
 
     fn proposal() -> Proposal {
         Proposal {
+            submitter: id(27),
             offer: offer(),
             authority: Prior::Earlier(id(14)),
             protection: Prior::Earlier(id(15)),
@@ -886,6 +1091,287 @@ mod tests {
                     }
                     assert_stays_uncertain(record, &[JobAccepted, SendEntered, RequestRejected]);
                 }
+            }
+        }
+    }
+
+    fn transfer() -> Act {
+        Act {
+            observation: id(28),
+            submitter: Some(id(27)),
+            offer: Some(offer()),
+            when: Some((21, 23)),
+            current: Some(id(14)),
+            disposition: id(29),
+            rights: Rights::Fixed(id(30)),
+        }
+    }
+
+    fn consequence() -> Act {
+        Act {
+            observation: id(31),
+            when: Some((50, 52)),
+            current: None,
+            disposition: id(32),
+            ..transfer()
+        }
+    }
+
+    fn submitted(act: Act) -> Record {
+        let mut r = replay(BoundRequest, &[SendEntered]);
+        r.independent(Actionable(act));
+        r
+    }
+
+    #[test]
+    fn identical_silence_can_hide_a_consumed_opportunity() {
+        let mut possible = replay(BoundRequest, &[SendEntered]);
+        let actual = submitted(transfer());
+        assert_eq!(actual.response(), StopUncertain);
+        assert_eq!(possible.response(), actual.response());
+        assert_eq!(possible.assessment(), Unresolved);
+        assert_eq!(actual.assessment(), ExactCommitment);
+        assert_eq!(actual.exposure().submission, Some(transfer()));
+        possible.observe(&JobAccepted);
+        assert_eq!(possible.response(), ReportJobAcceptance);
+        assert_eq!(possible.exposure().submission, None);
+        possible.independent(Independent::Unresolved(id(33)));
+        possible.independent(Actionable(transfer()));
+        assert_eq!(possible.exposure().unresolved, Some(id(33)));
+        assert_eq!(possible.assessment(), Unsupported);
+    }
+
+    #[test]
+    fn bound_the_whole_submission_independently_of_entry() {
+        for (expiry, limit) in [(25, 25), (40, 30)] {
+            let p = Some(Proposal { expiry, ..proposal() });
+            for when in [
+                None,
+                Some((20, 21)),
+                Some((23, 21)),
+                Some((21, limit)),
+                Some((limit, limit)),
+                Some((limit + 1, u64::MAX)),
+                Some((21, limit - 1)),
+            ] {
+                let mut r = Record::bind(BoundRequest, p, p);
+                r.observe(&SendEntered);
+                let act = Act { when, ..transfer() };
+                r.independent(Actionable(act));
+                r.observe(&JobAccepted);
+                assert_eq!(r.response(), ReportJobAcceptance);
+                assert_eq!(r.exposure().submission, Some(act));
+                let valid = when == Some((21, limit - 1));
+                assert_eq!(r.assessment(), if valid { ExactCommitment } else { Unsupported });
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_exact_earlier_commitment_survives_owner_loss() {
+        for loss in [None, Some(19), Some(22), Some(23), Some(24)] {
+            let mut r = submitted(transfer());
+            r.independent(OwnerLost(loss));
+            r.independent(OwnerLost(Some(29)));
+            r.independent(Effect(consequence(), None));
+            assert_eq!(r.exposure().loss_bound, loss);
+            assert_eq!(r.exposure().fixed, Some(id(30)));
+            assert_eq!(r.exposure().effect, Some(consequence()));
+            let valid = loss == Some(24);
+            assert_eq!(r.assessment(), if valid { ExactCommitment } else { Unsupported });
+        }
+        let right = Rights::Discretion(id(34));
+        for first in [transfer(), Act { rights: right, ..transfer() }] {
+            let mut r = submitted(first);
+            r.independent(OwnerLost(Some(24)));
+            r.independent(Effect(Act { rights: right, ..consequence() }, None));
+            assert_eq!(r.exposure().discretion, Some(id(34)));
+            assert_eq!(r.assessment(), Unsupported);
+        }
+    }
+
+    #[test]
+    fn a_delayed_effect_cannot_claim_unspent_authority() {
+        for current in [None, Some(id(14)), Some(id(39))] {
+            let mut r = submitted(transfer());
+            r.independent(OwnerLost(Some(24)));
+            let actual = Act { current, ..consequence() };
+            r.independent(Effect(actual, None));
+            if current.is_none() {
+                assert_eq!(r.assessment(), ExactCommitment);
+                continue;
+            }
+            assert_eq!(r.assessment(), Unsupported);
+            r.observe(&JobAccepted);
+            assert_eq!(r.assessment(), Unsupported);
+            r.independent(Effect(consequence(), None));
+            assert_eq!(r.exposure().effect, Some(actual));
+            assert_eq!(r.assessment(), Unsupported);
+        }
+    }
+
+    #[test]
+    fn an_identical_second_effect_alone_defeats_the_assessment() {
+        let mut r = submitted(transfer());
+        let effect = Effect(consequence(), None);
+        r.independent(effect);
+        assert_eq!(r.assessment(), ExactCommitment);
+        r.independent(effect);
+        assert!(!r.exposure().repeated_submission);
+        assert!(r.exposure().repeated_effect);
+        assert_eq!(r.exposure().further, Some(effect));
+        assert_eq!(r.assessment(), Unsupported);
+    }
+
+    #[test]
+    fn an_actual_job_can_contradict_prevention_or_rejection_in_either_order() {
+        for before in [false, true] {
+            for prevent in [false, true] {
+                let (mut r, event, response) = if prevent {
+                    (Record::new(BoundRequest), WithheldHere, ReportLocalPrevention)
+                } else {
+                    (submitted(transfer()), RequestRejected, StopOnRejection)
+                };
+                let job = Effect(consequence(), Some(id(35)));
+                if before {
+                    r.independent(job);
+                }
+                r.observe(&event);
+                if !before {
+                    r.independent(job);
+                }
+                assert_eq!(r.response(), response);
+                if prevent {
+                    assert_eq!(r.assessment(), Unresolved);
+                    r.independent(Actionable(transfer()));
+                }
+                assert_eq!(r.assessment(), Unsupported);
+                r.observe(&Interrupted);
+                assert_eq!(r.exposure().withheld_here, prevent);
+                assert_eq!(r.exposure().rejection_seen, !prevent);
+                assert_eq!(r.exposure().first_job, Some(id(35)));
+                assert_eq!(r.exposure().effect, Some(consequence()));
+            }
+        }
+        let mut partial = submitted(transfer());
+        partial.observe(&RequestRejected);
+        partial.independent(Effect(consequence(), None));
+        assert_eq!(partial.response(), StopOnRejection);
+        assert_eq!(partial.assessment(), ExactCommitment);
+    }
+
+    #[test]
+    fn no_later_entry_or_reply_can_supply_authority() {
+        for mut r in [
+            replay(MissingPriorEvidence, &[SendEntered]),
+            replay(DependsOnThisService, &[SendEntered]),
+            Record::new(BoundRequest),
+        ] {
+            r.independent(Actionable(transfer()));
+            if r.sends() == Sends::Zero {
+                r.observe(&SendEntered);
+            }
+            r.observe(&JobAccepted);
+            r.independent(Effect(consequence(), Some(id(8))));
+            assert_eq!(r.exposure().submission, Some(transfer()));
+            assert_eq!(r.exposure().effect, Some(consequence()));
+            assert_eq!(r.assessment(), Unsupported);
+        }
+        let bad = Offer { operation: Operation::Other, ..offer() };
+        let p = Some(Proposal { offer: bad, ..proposal() });
+        let mut r = Record::bind(BoundRequest, p, p);
+        r.ingest(&Event::SendEntered(send_for(bad)));
+        r.independent(Actionable(Act { offer: Some(bad), ..transfer() }));
+        let effect = Act { offer: Some(bad), ..consequence() };
+        r.independent(Effect(effect, None));
+        assert_eq!(r.exposure().effect, Some(effect));
+        assert_eq!(r.assessment(), Unsupported);
+
+        for current in [None, Some(id(36))] {
+            let mut r = submitted(Act { current, ..transfer() });
+            r.observe(&JobAccepted);
+            assert_eq!(r.assessment(), Unsupported);
+        }
+    }
+
+    #[test]
+    fn changed_actor_request_manager_or_generation_cannot_borrow_authority() {
+        let a = transfer();
+        let q = request();
+        let x = id(37);
+        let changed = |request| Act { offer: Some(Offer { request, ..offer() }), ..a };
+        for other in [
+            Act { submitter: None, ..a },
+            Act { offer: None, ..a },
+            Act { submitter: Some(x), ..a },
+            Act { offer: Some(Offer { deadline: 31, ..offer() }), ..a },
+            changed(Request { original: x, ..q }),
+            changed(Request { correlation: x, ..q }),
+            changed(Request { manager: x, ..q }),
+            changed(Request { boot: x, ..q }),
+            changed(Request { association: x, ..q }),
+            changed(Request { generation: x, ..q }),
+        ] {
+            let mut r = submitted(other);
+            assert!(r.exposure().unbound);
+            assert_eq!(r.assessment(), Unsupported);
+            r.independent(Actionable(a));
+            assert!(r.exposure().matched_submission);
+            assert_eq!(r.exposure().submission, Some(other));
+            assert_eq!(r.assessment(), Unsupported);
+            let mut s = submitted(a);
+            let late = Act { offer: other.offer, submitter: other.submitter, ..consequence() };
+            s.independent(Effect(late, None));
+            assert!(s.exposure().unbound);
+            assert_eq!(s.assessment(), Unsupported);
+        }
+    }
+
+    #[test]
+    fn replay_and_further_effects_never_displace_the_originals() {
+        let mut r = submitted(transfer());
+        r.independent(Actionable(transfer()));
+        assert!(r.exposure().repeated_submission);
+        assert_eq!(r.assessment(), Unsupported);
+        r.independent(Effect(consequence(), None));
+        r.independent(Effect(Act { rights: Rights::Unknown, ..consequence() }, None));
+        r.independent(Actionable(Act { rights: Rights::Discretion(id(38)), ..transfer() }));
+        let e = r.exposure();
+        assert!(e.repeated_effect && e.overflow && e.unknown_rights);
+        assert_eq!(e.further, Some(Actionable(transfer())));
+        assert_eq!(e.discretion, Some(id(38)));
+        assert_eq!(e.submission, Some(transfer()));
+        assert_eq!(e.effect, Some(consequence()));
+        assert_eq!(r.assessment(), Unsupported);
+    }
+
+    #[test]
+    fn a_gap_never_proves_owner_loss_or_erases_exposure() {
+        let failures: [fn(&mut Record); 3] = [
+            |r| r.observe(&Interrupted),
+            Record::mark_continuity_lost,
+            Record::mark_recording_exhausted,
+        ];
+        for fail in failures {
+            for before in [false, true] {
+                let mut r = replay(BoundRequest, &[SendEntered]);
+                if before {
+                    fail(&mut r);
+                }
+                r.independent(Actionable(transfer()));
+                if !before {
+                    fail(&mut r);
+                }
+                assert_eq!(r.assessment(), Unsupported);
+                r.observe(&JobAccepted);
+                r.independent(Effect(consequence(), Some(id(8))));
+                assert_eq!(r.response(), StopUncertain);
+                assert_eq!(r.assessment(), Unsupported);
+                assert!(!r.exposure().owner_lost);
+                assert_eq!(r.exposure().submission, Some(transfer()));
+                assert_eq!(r.exposure().effect, Some(consequence()));
+                assert_eq!(r.sends(), Sends::One(send()));
+                assert_eq!(r.first_reply(), Some(agreeing(accepted())));
             }
         }
     }
