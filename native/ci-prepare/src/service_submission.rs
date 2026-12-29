@@ -612,6 +612,8 @@ mod reservation {
     }
 
     use super::{BootstrapEvidence, Endpoint, RecoveryBinding, RecoveryExchange};
+    use super::{BootstrapComparison, compare_bootstrap};
+    use super::{RecoveryConstraint, RecoveryProperties, Startup};
 
     // Independently attribute every observation, including adverse ones.
     // None at input denotes missing, dependent or incomparable evidence.
@@ -850,23 +852,52 @@ mod reservation {
             observation: Option<(Origin, Fact<'_>)>,
             target: Option<u64>,
         ) {
+            let _ = self.account_bootstrap(earlier, observation, target);
+        }
+
+        // Account once, even if startup or the response cannot be compared.
+        // Only attributed originals support comparison. Its result has no
+        // bearing on independent custody, disposal or surviving rights.
+        pub(super) fn observe_bootstrap(
+            &mut self,
+            earlier: RecoveryBinding,
+            observation: Option<(Origin, Fact<'_>)>,
+            constraint: Option<RecoveryConstraint>,
+            original: Option<Startup>,
+            effective: Option<(Startup, RecoveryProperties)>,
+        ) -> BootstrapComparison {
+            let Some((binding, evidence)) = self.account_bootstrap(earlier, observation, None)
+            else {
+                return BootstrapComparison::Incomparable;
+            };
+            compare_bootstrap(&self.record, constraint, original, effective, binding, evidence)
+        }
+
+        fn account_bootstrap<'a>(
+            &mut self,
+            earlier: RecoveryBinding,
+            observation: Option<(Origin, Fact<'a>)>,
+            target: Option<u64>,
+        ) -> Option<(RecoveryBinding, &'a BootstrapEvidence)> {
             let c = &mut self.copies;
             if c.binding.is_none() {
                 c.reduced_before_scope = self.ever_reduced;
                 self.supported = false;
             }
             let b = *c.binding.get_or_insert(earlier);
-            let Some((o, fact)) = observation else { return };
+            let (o, fact) = observation?;
             if o.grant != self.grant || o.exchange != b.exchange
                 || Some(o.endpoint) != b.designated.endpoint
                 || !matches!(o.exchange.request, Prior::Earlier(_))
                 || !self.record.bound_recovery(o.exchange.offer)
             {
-                return;
+                return None;
             }
             let mut conflict = false;
+            let mut originals = None;
             match fact {
                 Fact::Originals(e, acquisition) => {
+                    originals = Some((b, e));
                     if let Some((_, actual)) = e.created.filter(|(k, _)| *k == o.exchange) {
                         if actual.endpoint == Some(o.endpoint) {
                             c.created = true;
@@ -926,6 +957,7 @@ mod reservation {
             if conflict {
                 self.dispute();
             }
+            originals
         }
 
         pub(super) fn settlement(&mut self, s: Settlement) {
@@ -3531,5 +3563,153 @@ mod tests {
         outstanding(&a);
         a.settlement(final_account());
         reduced(&a);
+    }
+
+    fn observe_copy(
+        a: &mut Account,
+        earlier: RecoveryBinding,
+        o: Origin,
+        e: &BootstrapEvidence,
+        original: Option<Startup>,
+    ) -> B {
+        let h = launcher();
+        let fact = Fact::Originals(e, Some((h.copy, h.at)));
+        a.observe_bootstrap(
+            earlier, Some((o, fact)), Some(constraint()), original, Some((startup(), properties())),
+        )
+    }
+
+    #[test]
+    fn a_match_neither_disposes_of_the_copy_nor_extinguishes_a_send() {
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let mut pending = committed(grant());
+        assert_eq!(
+            observe_copy(&mut pending, binding(), origin(), &e, Some(startup())),
+            B::Incomparable,
+        );
+        outstanding(&pending);
+        note(&mut pending, Fact::Empty(60));
+        assert_quarantined_peak(&pending);
+
+        for (how, compatible, contrary) in [
+            (Survival::Constrained, Fact::Extinct(h, 58), Fact::Disposed(h, 57)),
+            (Survival::Queued, Fact::Disposed(h, 57), Fact::Extinct(h, 58)),
+        ] {
+            let mut a = activated();
+            assert_eq!(
+                observe_copy(&mut a, binding(), origin(), &e, Some(startup())),
+                B::SuppliedFactsMatch,
+            );
+            outstanding(&a);
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert_eq!(a.history().response(), StopUncertain);
+            note(&mut a, Fact::Survives(h.holder, h.copy, how));
+            note(&mut a, compatible);
+            outstanding(&a);
+            note(&mut a, contrary);
+            assert_quarantined_peak(&a);
+        }
+    }
+
+    #[test]
+    fn the_first_designation_survives_a_gap_and_a_matching_replacement() {
+        let b = binding();
+        let c = b.designated;
+        let matching = retained_by(launcher().holder);
+        let start = Some(startup());
+        for actual in [
+            Connection { creator: Some(id(72)), ..c },
+            Connection { credentials: Some(id(72)), ..c },
+        ] {
+            let replacement = RecoveryBinding { designated: actual, ..b };
+            let mut control = activated();
+            assert_eq!(control.observe_bootstrap(b, None, None, None, None), B::Incomparable);
+            assert_eq!(
+                observe_copy(&mut control, replacement, origin(), &matching, start),
+                B::SuppliedFactsMatch,
+            );
+            outstanding(&control);
+
+            let e = BootstrapEvidence { retained: matching.retained, ..creation(actual) };
+            assert_eq!(compare(replacement, e), B::SuppliedFactsMatch);
+            let mut a = activated();
+            assert_eq!(a.observe_bootstrap(b, None, None, None, None), B::Incomparable);
+            assert_eq!(observe_copy(&mut a, replacement, origin(), &e, start), B::Contradiction);
+            outstanding(&a);
+            cleared(&mut a);
+            outstanding(&a);
+            a.settlement(final_account());
+            reduced(&a);
+
+            // Agreement with the designation now contradicts the first actual.
+            assert_eq!(observe_copy(&mut a, b, origin(), &matching, start), B::SuppliedFactsMatch);
+            assert_quarantined_peak(&a);
+            a.settlement(final_account());
+            assert_quarantined_peak(&a);
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert_eq!(a.history().response(), StopUncertain);
+        }
+    }
+
+    #[test]
+    fn unrelated_origins_cannot_supply_a_match_creation_or_possession() {
+        let o = origin();
+        let x = id(72);
+        let e = retained_by(launcher().holder);
+        for other in [
+            Origin { grant: Grant { generation: x, ..o.grant }, ..o },
+            Origin { exchange: RecoveryExchange { generation: x, ..o.exchange }, ..o },
+            Origin { endpoint: Endpoint { creation: x, ..o.endpoint }, ..o },
+        ] {
+            let mut a = activated();
+            note(&mut a, Fact::Empty(60));
+            let result = observe_copy(&mut a, binding(), other, &e, Some(startup()));
+            assert_eq!(result, B::Incomparable);
+            outstanding(&a);
+            a.settlement(final_account());
+            outstanding(&a);
+            note(&mut a, Fact::Originals(&bootstrap(), None));
+            a.settlement(final_account());
+            reduced(&a);
+        }
+    }
+
+    #[test]
+    fn gaps_and_unrelated_acts_cannot_hide_possession_or_a_creator_conflict() {
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let start = Some(startup());
+        let mut unrelated = e;
+        let (act, delivery) = unrelated.delivery.as_mut().unwrap();
+        act.exchange.generation = id(72);
+        *delivery = HandOff::NotDelivered;
+        let mut wrong = e;
+        wrong.sent.as_mut().unwrap().sender = Some(h.holder);
+        let mut other = wrong;
+        other.sent.as_mut().unwrap().response = id(72);
+        for (original, evidence, expected) in [
+            (None, e, B::Incomparable),
+            (start, unrelated, B::Incomparable),
+            (start, BootstrapEvidence { response: None, ..wrong }, B::Incomparable),
+            (start, other, B::Incomparable),
+            (start, wrong, B::Contradiction),
+        ] {
+            let mut a = activated();
+            let result = observe_copy(&mut a, binding(), origin(), &evidence, original);
+            assert_eq!(result, expected);
+            outstanding(&a);
+            cleared(&mut a);
+            a.settlement(final_account());
+            reduced(&a);
+
+            let mut changed = evidence;
+            changed.created.as_mut().unwrap().1.creator = Some(id(72));
+            let result = observe_copy(&mut a, binding(), origin(), &changed, original);
+            assert_eq!(result, B::Contradiction);
+            assert_quarantined_peak(&a);
+            a.settlement(final_account());
+            assert_quarantined_peak(&a);
+        }
     }
 }
