@@ -2,8 +2,11 @@
 //! No response authorises submission, resubmission or workload creation.
 //! The earlier basis is fixed for the original request. Later evidence
 //! can never upgrade it.
-//! The caller retains and supplies the complete ordered history, never a suffix.
-//! No report restores progress, proves wider non-creation or releases capacity.
+//! Supply every observation in order, including late contradictions.
+//! Preserve the original evidence and recording failures separately.
+//! This in-memory summary cannot detect omissions or replacement records.
+//! No report restores progress, proves recovery or wider non-creation,
+//! or releases capacity.
 
 #[derive(Clone, Copy, Debug)]
 enum RequestBasis {
@@ -38,9 +41,74 @@ enum Response {
     StopUncertain,
 }
 
-// Classify the observed history at this point. Preserve the originals
-// separately, including any later contradictory observations.
-fn respond(basis: RequestBasis, history: &[Observation]) -> Response {
+mod record {
+    use self::Prefix::*;
+    use super::{Observation, RequestBasis, Response};
+
+    // Only Empty and Pending can still acquire a reportable outcome.
+    // Every extension of a completed or broken prefix is uncertain.
+    enum Prefix {
+        Empty,
+        Pending,
+        Prevented,
+        Accepted,
+        Rejected,
+        Broken,
+    }
+
+    #[must_use]
+    pub(super) struct Record {
+        basis: RequestBasis,
+        prefix: Prefix,
+    }
+
+    impl Record {
+        pub(super) fn new(basis: RequestBasis) -> Self {
+            Self {
+                basis,
+                prefix: Empty,
+            }
+        }
+
+        pub(super) fn observe(&mut self, observation: &Observation) {
+            use super::Observation::*;
+
+            self.prefix = match (&self.prefix, observation) {
+                (Empty, WithheldHere) => Prevented,
+                (Empty, SendEntered) => Pending,
+                (Pending, JobAccepted) => Accepted,
+                (Pending, RequestRejected) => Rejected,
+                _ => Broken,
+            };
+        }
+
+        pub(super) fn mark_continuity_lost(&mut self) {
+            self.prefix = Broken;
+        }
+
+        // Exhaustion of separate evidence recording must be reported
+        // even if the last observation supported a favourable report.
+        pub(super) fn mark_recording_exhausted(&mut self) {
+            self.prefix = Broken;
+        }
+
+        pub(super) fn response(&self) -> Response {
+            use super::RequestBasis::*;
+
+            match (self.basis, &self.prefix) {
+                (MissingPriorEvidence | DependsOnThisService, Empty) => Response::RefuseRequest,
+                (_, Prevented) => Response::ReportLocalPrevention,
+                (BoundRequest, Accepted) => Response::ReportJobAcceptance,
+                (BoundRequest, Rejected) => Response::StopOnRejection,
+                _ => Response::StopUncertain,
+            }
+        }
+    }
+}
+
+// Independent G3 reference for complete ordinary histories.
+#[cfg(test)]
+fn g3(basis: RequestBasis, history: &[Observation]) -> Response {
     use Observation::*;
     use RequestBasis::*;
 
@@ -55,7 +123,21 @@ fn respond(basis: RequestBasis, history: &[Observation]) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{Observation::*, RequestBasis::*, Response::*, respond};
+    use super::record::Record;
+    use super::{Observation, RequestBasis, Response, g3};
+    use super::{Observation::*, RequestBasis::*, Response::*};
+
+    fn replay(basis: RequestBasis, history: &[Observation]) -> Record {
+        let mut record = Record::new(basis);
+        for observation in history {
+            record.observe(observation);
+        }
+        record
+    }
+
+    fn respond(basis: RequestBasis, history: &[Observation]) -> Response {
+        replay(basis, history).response()
+    }
 
     #[test]
     fn the_new_service_cannot_supply_earlier_protection() {
@@ -139,6 +221,109 @@ mod tests {
 
         for history in histories {
             assert_eq!(respond(BoundRequest, history), StopUncertain, "{history:?}");
+        }
+    }
+
+    #[test]
+    fn incremental_responses_match_g3_through_four_observations() {
+        fn check(basis: RequestBasis, history: &mut [Observation], len: usize) -> usize {
+            let prefix = &history[..len];
+            assert_eq!(
+                respond(basis, prefix),
+                g3(basis, prefix),
+                "{basis:?} {prefix:?}"
+            );
+
+            let mut cases = 1;
+            if len < history.len() {
+                for next in [
+                    WithheldHere,
+                    SendEntered,
+                    Interrupted,
+                    JobAccepted,
+                    RequestRejected,
+                    InvalidReply,
+                ] {
+                    history[len] = next;
+                    cases += check(basis, history, len + 1);
+                }
+            }
+            cases
+        }
+
+        // The enumeration depth applies only to this test.
+        let mut history = [Interrupted, Interrupted, Interrupted, Interrupted];
+        let mut cases = 0;
+        for basis in [MissingPriorEvidence, DependsOnThisService, BoundRequest] {
+            cases += check(basis, &mut history, 0);
+        }
+        assert_eq!(cases, 4_665);
+    }
+
+    #[test]
+    fn a_pending_reply_cannot_upgrade_the_original_basis() {
+        for (basis, expected) in [
+            (MissingPriorEvidence, StopUncertain),
+            (DependsOnThisService, StopUncertain),
+            (BoundRequest, ReportJobAcceptance),
+        ] {
+            let mut record = Record::new(basis);
+            record.observe(&SendEntered);
+            assert_eq!(record.response(), StopUncertain);
+            // Only construction accepts a basis.
+            record.observe(&JobAccepted);
+            assert_eq!(record.response(), expected);
+        }
+    }
+
+    fn assert_stays_uncertain(mut record: Record, suffix: &[Observation]) {
+        assert_eq!(record.response(), StopUncertain);
+        for observation in suffix {
+            record.observe(observation);
+            assert_eq!(record.response(), StopUncertain);
+        }
+    }
+
+    #[test]
+    fn a_successful_looking_suffix_cannot_repair_interruption() {
+        let record = replay(BoundRequest, &[SendEntered, Interrupted]);
+        assert_stays_uncertain(
+            record,
+            &[JobAccepted, SendEntered, JobAccepted, WithheldHere],
+        );
+    }
+
+    #[test]
+    fn continuity_loss_and_recording_exhaustion_prevent_later_reports() {
+        let prefixes: &[(RequestBasis, &[Observation])] = &[
+            (MissingPriorEvidence, &[]),
+            (DependsOnThisService, &[]),
+            (BoundRequest, &[]),
+            (BoundRequest, &[SendEntered]),
+            (BoundRequest, &[WithheldHere]),
+            (BoundRequest, &[SendEntered, JobAccepted]),
+            (BoundRequest, &[SendEntered, RequestRejected]),
+        ];
+        let suffixes: &[&[Observation]] = &[
+            &[WithheldHere],
+            &[JobAccepted],
+            &[RequestRejected],
+            &[SendEntered, JobAccepted],
+            &[SendEntered, RequestRejected],
+        ];
+
+        for fail in [
+            Record::mark_continuity_lost,
+            Record::mark_recording_exhausted,
+        ] {
+            for &(basis, prefix) in prefixes {
+                for &suffix in suffixes {
+                    let mut record = replay(basis, prefix);
+                    assert_eq!(record.response(), g3(basis, prefix));
+                    fail(&mut record);
+                    assert_stays_uncertain(record, suffix);
+                }
+            }
         }
     }
 }
