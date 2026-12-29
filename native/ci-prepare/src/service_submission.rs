@@ -661,7 +661,10 @@ mod reservation {
         binding: Option<RecoveryBinding>,
         created: bool,
         first: Option<(Id, Option<(Id, u64)>)>,
-        empty: Option<u64>,
+        empty: Option<u64>, // Preserve the original for rechecks.
+        // Repeating the original must not displace a distinct observation.
+        latest_other_empty: Option<u64>,
+        selected_empty: Option<u64>,
         disposed: Option<u64>,
         extinct: Option<u64>,
         survivor: Option<(Id, Id)>,
@@ -686,7 +689,8 @@ mod reservation {
                 return false;
             }
             if self.first.is_none() {
-                return self.empty == Some(at);
+                return self.empty == Some(at) || self.latest_other_empty == Some(at)
+                    || self.selected_empty == Some(at);
             }
             matches!((self.holding(), self.disposed, self.extinct),
                 (Some(h), Some(d), Some(e)) if h.at < d && h.at < e && d < at && e < at)
@@ -829,6 +833,18 @@ mod reservation {
             earlier: RecoveryBinding,
             observation: Option<(Origin, Fact<'_>)>,
         ) {
+            self.bootstrap_for(earlier, observation, None);
+        }
+
+        // For a time other than the original or freshest alternative,
+        // select it while supplying the observations or present its
+        // independent original again. The target alone proves nothing.
+        pub(super) fn bootstrap_for(
+            &mut self,
+            earlier: RecoveryBinding,
+            observation: Option<(Origin, Fact<'_>)>,
+            target: Option<u64>,
+        ) {
             let c = &mut self.copies;
             if c.binding.is_none() {
                 c.reduced_before_scope = self.ever_reduced;
@@ -860,7 +876,12 @@ mod reservation {
                     }
                 }
                 Fact::Empty(at) => {
-                    c.empty.get_or_insert(at);
+                    if *c.empty.get_or_insert(at) != at {
+                        c.latest_other_empty = c.latest_other_empty.max(Some(at));
+                    }
+                    if target == Some(at) {
+                        c.selected_empty = Some(at);
+                    }
                     conflict = c.first.is_some();
                 }
                 Fact::Disposed(h, at) if c.holding() == Some(h) && h.at < at => {
@@ -2868,6 +2889,51 @@ mod tests {
     fn outstanding(a: &Account) {
         assert_eq!(a.retained(), Some([28, 36]));
         assert_eq!(a.fresh(), Fresh::Outstanding);
+    }
+
+    #[test]
+    fn empty_observations_support_each_exact_settlement_in_either_order() {
+        for [first, second] in [[60, 61], [61, 60]] {
+            for at in [60, 61] {
+                let mut a = activated();
+                note(&mut a, Fact::Originals(&bootstrap(), None));
+                note(&mut a, Fact::Empty(first));
+                note(&mut a, Fact::Empty(second));
+                let s = Settlement { at, ..final_account() };
+                a.settlement(s);
+                reduced(&a);
+                note(&mut a, Fact::Empty(first));
+                note(&mut a, Fact::Empty(59));
+                a.settlement(s);
+                reduced(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_bound_observation_can_support_the_selected_interior_time() {
+        let s = final_account();
+        for matched in [false, true] {
+            let mut a = activated();
+            note(&mut a, Fact::Originals(&bootstrap(), None));
+            for at in [59, 62, 60, 61, 58, 62] {
+                let mut o = origin();
+                if !matched && at == s.at {
+                    o.endpoint.creation = id(71);
+                }
+                a.bootstrap_for(binding(), Some((o, Fact::Empty(at))), Some(s.at));
+            }
+            a.settlement(s);
+            if matched {
+                reduced(&a);
+            } else {
+                outstanding(&a);
+            }
+            a.settlement(Settlement { at: 63, ..s });
+            outstanding(&a);
+            a.local(Event::Reply(agreeing(accepted())));
+            assert_eq!(a.quarantined(), matched);
+        }
     }
 
     #[test]
