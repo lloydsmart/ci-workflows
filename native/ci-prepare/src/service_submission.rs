@@ -12,8 +12,8 @@
 enum RequestBasis {
     MissingPriorEvidence,
     DependsOnThisService,
-    // Earlier fixed authority, prior protection reference, expiry and
-    // protected manager association supplied for this request.
+    // Synthetic claim of earlier fixed authority, protection, expiry and
+    // protected manager association. The proposal still needs checking.
     BoundRequest,
 }
 
@@ -29,6 +29,69 @@ struct Request {
     association: Id,
     // Changes on loss and re-establishment of association continuity.
     generation: Id,
+}
+
+// Synthetic distinctions only. Other denotes a mismatch and carries
+// no operation or service instructions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Operation {
+    EstablishRecovery,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Template {
+    // Exact fixed template, failing on conflict, without auxiliary units.
+    CiRecover(Id),
+    Other,
+}
+
+// Local ci-prepare offer and context. No wire layout is implied.
+// Request.original stands for the original form. The manager and its
+// association are part of Request. No later job or effect belongs here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Offer {
+    request: Request,
+    operation: Operation,
+    template: Template,
+    activation_constraint: Id,
+    deadline: u64,
+}
+
+// Dependence on this send, service or reply must be supplied explicitly.
+// Numeric equality across roles says nothing about independence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Prior {
+    Missing,
+    Circular(Id),
+    Earlier(Id),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Proposal {
+    offer: Offer,
+    authority: Prior,
+    protection: Prior,
+    custody: Prior,
+    // Earliest expiry under earlier and enclosing limits.
+    expiry: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SendEvidence {
+    offered: Option<Offer>,
+    // Separately supplied local observation, including the actual endpoint.
+    observed: Option<Offer>,
+    // Latest possible entry on the same synthetic scale as both limits.
+    // Supply None for missing or incomparable timing.
+    latest: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sends {
+    Zero,
+    One(SendEvidence),
+    Repeated(SendEvidence),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +132,7 @@ enum Event {
     // Positive evidence that this local send was prevented before hand-off.
     WithheldHere,
     // The send path was entered. Actual submission may still be unknown.
-    SendEntered,
+    SendEntered(SendEvidence),
     Interrupted,
     Reply(Evidence),
 }
@@ -98,7 +161,8 @@ enum Response {
 
 mod record {
     use self::Prefix::*;
-    use super::{Event, Evidence, Job, Outcome, Request, RequestBasis, Response};
+    use super::{Event, Evidence, Job, Operation, Outcome, Prior, Proposal, RequestBasis};
+    use super::{Response, SendEvidence, Sends, Template};
 
     // Only Empty and Pending can still acquire a reportable outcome.
     // Every extension of a completed or broken prefix is uncertain.
@@ -114,28 +178,55 @@ mod record {
     #[must_use]
     pub(super) struct Record {
         basis: RequestBasis,
-        request: Option<Request>,
+        // Independent earlier binding and original proposal. Neither
+        // can be learnt from entry into the send path or from a reply.
+        expected: Option<Proposal>,
+        proposal: Option<Proposal>,
+        sends: Sends,
         first_reply: Option<Evidence>,
         prefix: Prefix,
     }
 
     impl Record {
-        pub(super) fn bind(basis: RequestBasis, request: Option<Request>) -> Self {
+        pub(super) fn bind(
+            basis: RequestBasis,
+            expected: Option<Proposal>,
+            proposal: Option<Proposal>,
+        ) -> Self {
             Self {
                 basis,
-                request,
+                expected,
+                proposal,
+                sends: Sends::Zero,
                 first_reply: None,
                 prefix: Empty,
             }
         }
 
+        fn matches_send(&self, send: &SendEvidence) -> bool {
+            let (RequestBasis::BoundRequest, Some(p), Some(latest)) =
+                (self.basis, self.proposal, send.latest)
+            else {
+                return false;
+            };
+            self.expected == Some(p)
+                && matches!(p.authority, Prior::Earlier(_))
+                && matches!(p.protection, Prior::Earlier(_))
+                && matches!(p.custody, Prior::Earlier(_))
+                && p.offer.operation == Operation::EstablishRecovery
+                && matches!(p.offer.template, Template::CiRecover(_))
+                && send.offered == Some(p.offer)
+                && send.observed == Some(p.offer)
+                && latest < p.offer.deadline.min(p.expiry)
+        }
+
         fn attribute(&self, evidence: &Evidence) -> Prefix {
-            let (RequestBasis::BoundRequest, Some(request), Some(reply)) =
-                (self.basis, self.request, evidence.original)
+            let (RequestBasis::BoundRequest, Some(expected), Some(reply)) =
+                (self.basis, self.expected, evidence.original)
             else {
                 return Broken;
             };
-            if reply.request != request
+            if reply.request != expected.offer.request
                 || evidence.observed != Some(reply)
                 || reply.obligations.is_none()
             {
@@ -151,17 +242,30 @@ mod record {
         pub(super) fn ingest(&mut self, event: &Event) {
             use super::Event::*;
 
-            // Retain the first offer, even if invalid. The caller must
-            // preserve all originals, including subsequent contradictions.
+            // Count observed entries even after failure. An all-missing
+            // first account still occupies the first position.
+            if let SendEntered(send) = event {
+                self.sends = match self.sends {
+                    Sends::Zero => Sends::One(*send),
+                    Sends::One(first) | Sends::Repeated(first) => Sends::Repeated(first),
+                };
+            }
+            // Preserve both first accounts. The caller must retain all
+            // originals, including subsequent contradictions.
             if let Reply(evidence) = event {
                 self.first_reply.get_or_insert(*evidence);
             }
             self.prefix = match (&self.prefix, event) {
                 (Empty, WithheldHere) => Prevented,
-                (Empty, SendEntered) => Pending,
+                (Empty, SendEntered(send)) if self.matches_send(send) => Pending,
                 (Pending, Reply(evidence)) => self.attribute(evidence),
                 _ => Broken,
             };
+        }
+
+        #[cfg(test)]
+        pub(super) fn sends(&self) -> Sends {
+            self.sends
         }
 
         #[cfg(test)]
@@ -214,6 +318,7 @@ mod tests {
     use super::{Event, Evidence, Id, Job, Outcome, Reply, Request};
     use super::{Observation, RequestBasis, Response, g3};
     use super::{Observation::*, RequestBasis::*, Response::*};
+    use super::{Offer, Operation, Prior, Proposal, SendEvidence, Sends, Template};
 
     fn id(value: u64) -> Id {
         Id::new(value).unwrap()
@@ -227,6 +332,46 @@ mod tests {
             boot: id(4),
             association: id(5),
             generation: id(6),
+        }
+    }
+
+    fn offer() -> Offer {
+        Offer {
+            request: request(),
+            operation: Operation::EstablishRecovery,
+            template: Template::CiRecover(id(12)),
+            activation_constraint: id(13),
+            deadline: 30,
+        }
+    }
+
+    fn proposal() -> Proposal {
+        Proposal {
+            offer: offer(),
+            authority: Prior::Earlier(id(14)),
+            protection: Prior::Earlier(id(15)),
+            custody: Prior::Earlier(id(16)),
+            expiry: 40,
+        }
+    }
+
+    fn send_for(offer: Offer) -> SendEvidence {
+        SendEvidence {
+            offered: Some(offer),
+            observed: Some(offer),
+            latest: Some(20),
+        }
+    }
+
+    fn send() -> SendEvidence {
+        send_for(offer())
+    }
+
+    fn missing() -> SendEvidence {
+        SendEvidence {
+            offered: None,
+            observed: None,
+            latest: None,
         }
     }
 
@@ -260,13 +405,13 @@ mod tests {
     // Expand the six G3 symbols into fixtures for the real input path.
     impl Record {
         fn new(basis: RequestBasis) -> Self {
-            Self::bind(basis, Some(request()))
+            Self::bind(basis, Some(proposal()), Some(proposal()))
         }
 
         fn observe(&mut self, observation: &Observation) {
             self.ingest(&match observation {
                 WithheldHere => Event::WithheldHere,
-                SendEntered => Event::SendEntered,
+                SendEntered => Event::SendEntered(send()),
                 Interrupted => Event::Interrupted,
                 JobAccepted => Event::Reply(agreeing(accepted())),
                 RequestRejected => Event::Reply(agreeing(rejected())),
@@ -505,8 +650,8 @@ mod tests {
                     ..agreeing(reply)
                 });
             }
-            let mut unbound = Record::bind(BoundRequest, None);
-            unbound.ingest(&Event::SendEntered);
+            let mut unbound = Record::bind(BoundRequest, None, Some(proposal()));
+            unbound.ingest(&Event::SendEntered(send()));
             unbound.ingest(&Event::Reply(agreeing(reply)));
             assert_stays_uncertain(unbound, &[JobAccepted, SendEntered, JobAccepted]);
         }
@@ -558,6 +703,189 @@ mod tests {
                 record.ingest(&Event::Reply(later));
                 assert_eq!(record.first_reply(), Some(first));
                 assert_stays_uncertain(record, &[SendEntered, JobAccepted]);
+            }
+        }
+    }
+
+    fn invalid_send(expected: Option<Proposal>, original: Option<Proposal>, first: SendEvidence) {
+        let check = |reply: Reply| {
+            let mut record = Record::bind(BoundRequest, expected, original);
+            record.ingest(&Event::SendEntered(first));
+            assert_eq!(record.sends(), Sends::One(first));
+            assert_eq!(record.response(), StopUncertain);
+
+            let evidence = agreeing(reply);
+            record.ingest(&Event::Reply(evidence));
+            assert_eq!(record.response(), StopUncertain, "{expected:?} {original:?} {first:?}");
+            record.observe(&SendEntered);
+            assert_eq!(record.sends(), Sends::Repeated(first));
+            assert_eq!(record.first_reply(), Some(evidence));
+            assert_stays_uncertain(record, &[JobAccepted, SendEntered, RequestRejected]);
+        };
+        let bound = expected.map_or_else(request, |p| p.offer.request);
+        let proposed = original.map_or_else(request, |p| p.offer.request);
+        for reply in [accepted(), rejected()] {
+            check(Reply { request: bound, ..reply });
+            if proposed != bound {
+                check(Reply { request: proposed, ..reply });
+            }
+        }
+    }
+
+    #[test]
+    fn earlier_references_cannot_come_from_the_offer_or_reply() {
+        let p = proposal();
+        invalid_send(None, Some(p), send());
+        invalid_send(Some(p), None, send());
+        invalid_send(None, None, send());
+        for reference in [Prior::Missing, Prior::Circular(id(17)), Prior::Earlier(id(18))] {
+            for changed in [
+                Proposal { authority: reference, ..p },
+                Proposal { protection: reference, ..p },
+                Proposal { custody: reference, ..p },
+            ] {
+                invalid_send(Some(p), Some(changed), send());
+                invalid_send(Some(changed), Some(p), send());
+                if !matches!(reference, Prior::Earlier(_)) {
+                    invalid_send(Some(changed), Some(changed), send());
+                }
+            }
+        }
+        invalid_send(Some(p), Some(Proposal { expiry: 41, ..p }), send());
+
+        for basis in [MissingPriorEvidence, DependsOnThisService] {
+            let mut record = Record::bind(basis, None, None);
+            assert_eq!(record.response(), RefuseRequest);
+            record.observe(&WithheldHere);
+            assert_eq!(record.response(), ReportLocalPrevention);
+            assert_eq!(record.sends(), Sends::Zero);
+        }
+    }
+
+    #[test]
+    fn even_agreement_cannot_change_the_fixed_recovery_operation_or_template() {
+        for changed in [
+            Offer { operation: Operation::Other, ..offer() },
+            Offer { template: Template::Other, ..offer() },
+        ] {
+            let p = Some(Proposal { offer: changed, ..proposal() });
+            invalid_send(p, p, send_for(changed));
+        }
+    }
+
+    #[test]
+    fn compare_each_local_operand_with_the_earlier_original_and_binding() {
+        fn substituted(changed: Offer) {
+            let p = Some(proposal());
+            let other = Some(Proposal { offer: changed, ..proposal() });
+            let offered = SendEvidence { offered: Some(changed), ..send() };
+            let observed = SendEvidence { observed: Some(changed), ..send() };
+            let both = send_for(changed);
+            for evidence in [offered, observed, both] {
+                invalid_send(p, p, evidence);
+            }
+            invalid_send(p, other, both);
+            invalid_send(other, p, send());
+        }
+
+        let r = request();
+        let other = id(25);
+        for request in [
+            Request { original: other, ..r },
+            Request { correlation: other, ..r },
+            Request { manager: other, ..r },
+            Request { boot: other, ..r },
+            Request { association: other, ..r },
+            Request { generation: other, ..r },
+        ] {
+            substituted(Offer { request, ..offer() });
+        }
+        let o = offer();
+        substituted(Offer { operation: Operation::Other, ..o });
+        substituted(Offer { template: Template::Other, ..o });
+        substituted(Offer { template: Template::CiRecover(other), ..o });
+        substituted(Offer { activation_constraint: other, ..o });
+        substituted(Offer { deadline: 31, ..o });
+    }
+
+    #[test]
+    fn a_valid_entry_cannot_be_replayed_in_another_generation() {
+        let request = Request { generation: id(26), ..request() };
+        let offer = Offer { request, ..offer() };
+        let next = Some(Proposal { offer, ..proposal() });
+        invalid_send(next, next, send());
+
+        let first = send_for(offer);
+        let mut record = Record::bind(BoundRequest, next, next);
+        record.ingest(&Event::SendEntered(first));
+        let reply = agreeing(Reply { request, ..accepted() });
+        record.ingest(&Event::Reply(reply));
+        assert_eq!(record.response(), ReportJobAcceptance);
+        record.ingest(&Event::SendEntered(first));
+        assert_eq!(record.sends(), Sends::Repeated(first));
+        assert_eq!(record.first_reply(), Some(reply));
+        record.ingest(&Event::Reply(reply));
+        assert_eq!(record.response(), StopUncertain);
+    }
+
+    #[test]
+    fn missing_or_expired_entry_cannot_support_either_outcome() {
+        let p = Some(proposal());
+        for first in [
+            missing(),
+            SendEvidence { offered: None, ..send() },
+            SendEvidence { observed: None, ..send() },
+            SendEvidence { latest: None, ..send() },
+        ] {
+            invalid_send(p, p, first);
+        }
+
+        // Vary which bound expires first.
+        for (expiry, limit) in [(10, 10), (40, 30)] {
+            let earlier = Some(Proposal { expiry, ..proposal() });
+            for latest in [limit, limit + 1, u64::MAX] {
+                invalid_send(earlier, earlier, SendEvidence { latest: Some(latest), ..send() });
+            }
+            let mut record = Record::bind(BoundRequest, earlier, earlier);
+            record.ingest(&Event::SendEntered(SendEvidence {
+                latest: Some(limit - 1),
+                ..send()
+            }));
+            record.observe(&JobAccepted);
+            assert_eq!(record.response(), ReportJobAcceptance);
+        }
+    }
+
+    #[test]
+    fn entry_count_and_first_evidence_survive_failure_in_either_order() {
+        let failures: [fn(&mut Record); 5] = [
+            Record::mark_continuity_lost,
+            Record::mark_recording_exhausted,
+            |r| r.observe(&Interrupted),
+            |r| r.observe(&InvalidReply),
+            |r| r.observe(&WithheldHere),
+        ];
+        for fail in failures {
+            for before in [true, false] {
+                for first in [missing(), SendEvidence { observed: None, ..send() }, send()] {
+                    let mut record = Record::new(BoundRequest);
+                    if before {
+                        fail(&mut record);
+                    }
+                    assert_eq!(record.sends(), Sends::Zero);
+                    record.ingest(&Event::SendEntered(first));
+                    if !before {
+                        fail(&mut record);
+                    }
+                    assert_eq!(record.response(), StopUncertain);
+                    assert_eq!(record.sends(), Sends::One(first));
+                    for next in [first, send(), missing()] {
+                        record.ingest(&Event::SendEntered(next));
+                        assert_eq!(record.sends(), Sends::Repeated(first));
+                        assert_eq!(record.response(), StopUncertain);
+                    }
+                    assert_stays_uncertain(record, &[JobAccepted, SendEntered, RequestRejected]);
+                }
             }
         }
     }
