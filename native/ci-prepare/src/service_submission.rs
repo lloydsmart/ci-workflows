@@ -465,6 +465,10 @@ mod record {
             }
         }
 
+        pub(super) fn accounting_history(&self) -> (bool, Sends, Option<Evidence>) {
+            (matches!(self.prefix, Broken), self.sends, self.first_reply)
+        }
+
         #[cfg(test)]
         pub(super) fn sends(&self) -> Sends {
             self.sends
@@ -495,6 +499,245 @@ mod record {
                 (BoundRequest, Rejected) => Response::StopOnRejection,
                 _ => Response::StopUncertain,
             }
+        }
+    }
+}
+
+// One synthetic original, one ci-recover request and one competing demand.
+// Supply all originals and adverse observations in order. No cross-account
+// exclusion, persistence, authority, real backing or progress is established.
+mod reservation {
+    use super::record::Record;
+    use super::{Act, Assessment, Event, Evidence, Id, Independent, Operation};
+    use super::{Prior, Proposal, RequestBasis, SendEvidence, Sends, Template};
+
+    // One additive resource. The ancestor bears the entire local load
+    // plus its other liabilities. All increments can coexist.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct Load {
+        pub prior: u64,
+        pub external: u64,
+        pub working: u64,
+        pub partial: u64,
+        // Maximum further exposure from all queued and surviving rights,
+        // including repeated exercise and retained copies of this request.
+        pub surviving: u64,
+        pub recovery: u64,
+        pub competing: u64,
+        pub ancestor_extra: u64,
+        pub backing: [u64; 2],
+    }
+
+    impl Load {
+        fn required(self, settled: bool) -> Option<[u64; 2]> {
+            let mut local = self.prior.checked_add(self.external)?
+                .checked_add(self.recovery)?
+                .checked_add(self.competing)?;
+            if !settled {
+                local = local.checked_add(self.working)?
+                    .checked_add(self.partial)?
+                    .checked_add(self.surviving)?;
+            }
+            Some([local, local.checked_add(self.ancestor_extra)?])
+        }
+    }
+
+    // Synthetic terms to account for even when protection is missing.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct Grant {
+        pub owner: Id,
+        pub allocation: Id,
+        pub generation: Id,
+        // Original C.1.7 expectation. Its protection reference names this grant.
+        pub proposal: Proposal,
+        pub load: Load,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) enum Protection {
+        Missing,
+        Circular,
+        Late,
+        // Independent observation before ANY attributable commitment,
+        // including effective exclusion and protected recovery headroom.
+        Earlier(Grant),
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum Cover {
+        Missing,
+        Circular,
+        Late,
+        Changed,
+        Duplicate,
+        Overflow,
+        Insufficient,
+        Matched,
+    }
+
+    // One indivisible request charge. Supply a single independent account
+    // through the stated acts, covering all original objects and routes.
+    #[derive(Clone, Copy)]
+    pub(super) struct Settlement {
+        pub grant: Grant,
+        pub entry: SendEvidence,
+        pub submission: Act,
+        pub reply: Option<Evidence>,
+        pub effect: Option<Act>,
+        pub job: Option<Id>,
+        pub at: u64,
+        pub independent: bool,
+        pub irreversible_disposal: bool,
+        pub external_copies_gone: bool,
+        // Includes queued, transferred and restored rights to use or recreate.
+        pub rights_extinct: bool,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum Fresh {
+        Quarantined,
+        Outstanding,
+        NeedsIndependentAssessment,
+    }
+
+    #[must_use]
+    pub(super) struct Account {
+        grant: Grant,
+        cover: Cover,
+        record: Record,
+        supported: bool,
+        disputed: bool,
+    }
+
+    impl Account {
+        // The competing demand is always charged. A claim on this very
+        // protection grant cannot fund it a second time, even with slack.
+        // None asserts no competing claim, not missing evidence.
+        pub(super) fn bind(
+            grant: Grant,
+            basis: RequestBasis,
+            proposed: Option<Proposal>,
+            protection: Protection,
+            competing_claim: Option<Id>,
+        ) -> Self {
+            let p = grant.proposal;
+            let l = grant.load;
+            let cover = match (basis, protection, p.protection) {
+                (RequestBasis::MissingPriorEvidence, _, _)
+                | (_, Protection::Missing, _)
+                | (_, _, Prior::Missing) => Cover::Missing,
+                (RequestBasis::DependsOnThisService, _, _)
+                | (_, Protection::Circular, _)
+                | (_, _, Prior::Circular(_)) => Cover::Circular,
+                (_, Protection::Late, _) => Cover::Late,
+                (_, Protection::Earlier(g), Prior::Earlier(id)) => {
+                    if g != grant || proposed != Some(p)
+                        || !matches!(p.authority, Prior::Earlier(_))
+                        || !matches!(p.custody, Prior::Earlier(_))
+                        || p.offer.operation != Operation::EstablishRecovery
+                        || !matches!(p.offer.template, Template::CiRecover(_))
+                    {
+                        Cover::Changed
+                    } else if competing_claim == Some(id) {
+                        Cover::Duplicate
+                    } else {
+                        match l.required(false) {
+                            None => Cover::Overflow,
+                            Some([a, b]) if a <= l.backing[0] && b <= l.backing[1]
+                                && l.recovery > 0 && l.working > 0 => Cover::Matched,
+                            _ => Cover::Insufficient,
+                        }
+                    }
+                }
+            };
+            Self {
+                grant,
+                cover,
+                record: Record::bind(basis, Some(p), proposed),
+                supported: false,
+                disputed: false,
+            }
+        }
+
+        pub(super) fn cover(&self) -> &Cover {
+            &self.cover
+        }
+
+        pub(super) fn history(&self) -> &Record {
+            &self.record
+        }
+
+        // Retain the full supplied peak on dispute. It need not bound
+        // unmodelled acts. None means unrepresentable, never zero.
+        pub(super) fn retained(&self) -> Option<[u64; 2]> {
+            self.grant.load.required(self.supported)
+        }
+
+        pub(super) fn quarantined(&self) -> bool {
+            let e = self.record.exposure();
+            self.cover != Cover::Matched || self.disputed || e.owner_lost
+                || self.record.accounting_history().0 || e.unresolved.is_some()
+                || self.record.assessment() == Assessment::Unsupported
+                || (e.effect.is_some() && e.submission.is_none())
+        }
+
+        pub(super) fn fresh(&self) -> Fresh {
+            if self.quarantined() {
+                Fresh::Quarantined
+            } else if self.supported {
+                Fresh::NeedsIndependentAssessment
+            } else {
+                Fresh::Outstanding
+            }
+        }
+
+        // Report contrary evidence even without a new settlement account.
+        pub(super) fn dispute(&mut self) {
+            self.disputed = true;
+            self.supported = false;
+        }
+
+        // No status supplies fresh eligibility. Even a supported settlement
+        // is provisional accounting only. Any suffix needs wider review.
+        fn extend(&mut self) {
+            self.disputed |= self.supported;
+            self.supported = false;
+        }
+
+        pub(super) fn local(&mut self, event: Event) {
+            self.extend();
+            self.record.ingest(&event);
+        }
+
+        pub(super) fn independent(&mut self, event: Independent) {
+            self.extend();
+            self.record.independent(event);
+        }
+
+        pub(super) fn restart(&mut self) {
+            self.extend();
+            self.record.mark_continuity_lost();
+        }
+
+        pub(super) fn recording_lost(&mut self) {
+            self.extend();
+            self.record.mark_recording_exhausted();
+        }
+
+        pub(super) fn settlement(&mut self, s: Settlement) {
+            let e = self.record.exposure();
+            let (_, sends, reply) = self.record.accounting_history();
+            let last = s.effect.unwrap_or(s.submission);
+            let consistent = self.cover == Cover::Matched
+                && self.record.assessment() == Assessment::ExactCommitment
+                && s.grant == self.grant && Some(s.submission) == e.submission
+                && sends == Sends::One(s.entry) && s.reply == reply
+                && s.effect == e.effect && s.job == e.first_job
+                && matches!(last.when, Some((_, end)) if end < s.at)
+                && s.independent && s.irreversible_disposal
+                && s.external_copies_gone && s.rights_extinct;
+            self.disputed |= !consistent;
+            self.supported = consistent && !self.disputed;
         }
     }
 }
@@ -1373,6 +1616,271 @@ mod tests {
                 assert_eq!(r.sends(), Sends::One(send()));
                 assert_eq!(r.first_reply(), Some(agreeing(accepted())));
             }
+        }
+    }
+
+    use super::reservation::{Account, Cover, Fresh, Grant, Load, Protection, Settlement};
+
+    fn grant() -> Grant {
+        Grant {
+            owner: id(40),
+            allocation: id(41),
+            generation: id(42),
+            proposal: proposal(),
+            load: Load {
+                prior: 1,
+                external: 2,
+                working: 3,
+                partial: 4,
+                surviving: 5,
+                recovery: 6,
+                competing: 7,
+                ancestor_extra: 8,
+                backing: [28, 36],
+            },
+        }
+    }
+
+    fn account(g: Grant) -> Account {
+        Account::bind(g, BoundRequest, Some(g.proposal), Protection::Earlier(g), None)
+    }
+
+    fn committed(g: Grant) -> Account {
+        let mut a = account(g);
+        a.local(Event::SendEntered(send()));
+        a.independent(Actionable(transfer()));
+        a
+    }
+
+    fn proof(g: Grant) -> Settlement {
+        Settlement {
+            grant: g,
+            entry: send(),
+            submission: transfer(),
+            reply: None,
+            effect: None,
+            job: None,
+            at: 45,
+            independent: true,
+            irreversible_disposal: true,
+            external_copies_gone: true,
+            rights_extinct: true,
+        }
+    }
+
+    #[test]
+    fn charge_both_constraints_before_entry() {
+        let g = grant();
+        let l = g.load;
+        let a = account(g);
+        assert_eq!(a.cover(), &Cover::Matched);
+        assert!(!a.quarantined());
+        assert_eq!(a.fresh(), Fresh::Outstanding);
+        assert_eq!(a.retained(), Some([28, 36]));
+        for load in [
+            Load { backing: [27, 36], ..l },
+            Load { backing: [28, 35], ..l },
+            Load { partial: 5, ..l },
+            Load { surviving: 6, ..l },
+            Load { external: 3, ..l },
+            Load { competing: 8, ..l },
+            Load { recovery: 0, ..l },
+        ] {
+            let a = account(Grant { load, ..g });
+            assert_eq!(a.cover(), &Cover::Insufficient);
+            assert!(a.quarantined());
+        }
+        for load in [
+            Load { prior: u64::MAX, ..l },
+            Load { surviving: u64::MAX, ..l },
+            Load { ancestor_extra: u64::MAX, ..l },
+        ] {
+            let a = account(Grant { load, ..g });
+            assert_eq!(a.cover(), &Cover::Overflow);
+            assert_eq!(a.retained(), None);
+            assert!(a.quarantined());
+        }
+    }
+
+    #[test]
+    fn protection_is_fixed_before_the_history() {
+        let g = grant();
+        let x = id(43);
+        let changed = Proposal { authority: Prior::Earlier(x), ..proposal() };
+        let mut stale = g;
+        stale.proposal.offer.request.generation = x;
+        let check = |protection, proposed, expected| {
+            let mut a = Account::bind(g, BoundRequest, proposed, protection, None);
+            a.local(Event::SendEntered(send()));
+            a.independent(Actionable(transfer()));
+            a.settlement(proof(g));
+            assert_eq!(a.cover(), &expected);
+            assert!(a.quarantined());
+            assert_eq!(a.retained(), Some([28, 36]));
+        };
+        check(Protection::Missing, Some(proposal()), Cover::Missing);
+        check(Protection::Circular, Some(proposal()), Cover::Circular);
+        check(Protection::Late, Some(proposal()), Cover::Late);
+        check(Protection::Earlier(g), Some(changed), Cover::Changed);
+        for other in [
+            stale,
+            Grant { owner: x, ..g },
+            Grant { allocation: x, ..g },
+            Grant { generation: x, ..g },
+            Grant { proposal: changed, ..g },
+            Grant { load: Load { recovery: 5, ..g.load }, ..g },
+        ] {
+            check(Protection::Earlier(other), Some(proposal()), Cover::Changed);
+        }
+    }
+
+    #[test]
+    fn spare_backing_cannot_duplicate_the_original_grant() {
+        let mut g = grant();
+        g.load.backing = [90, 99];
+        let a = Account::bind(g, BoundRequest, Some(proposal()), Protection::Earlier(g), Some(id(15)));
+        assert_eq!(a.cover(), &Cover::Duplicate);
+        assert!(a.quarantined());
+        assert_eq!(a.retained(), Some([28, 36]));
+        let mut b = committed(g);
+        b.local(Event::SendEntered(send()));
+        assert!(b.quarantined());
+        assert_eq!(b.retained(), Some([28, 36]));
+    }
+
+    fn assert_quarantined_peak(a: &Account) {
+        assert!(a.quarantined());
+        assert_eq!(a.retained(), Some([28, 36]));
+    }
+
+    #[test]
+    fn silence_interruption_and_partial_rejection_keep_the_peak() {
+        let g = grant();
+        let mut a = account(g);
+        a.local(Event::SendEntered(send()));
+        assert_eq!(a.history().assessment(), Unresolved);
+        assert_eq!(a.retained(), Some([28, 36]));
+        assert!(!a.quarantined());
+        a.local(Event::Interrupted);
+        assert_quarantined_peak(&a);
+        a.independent(Effect(consequence(), None));
+        assert_quarantined_peak(&a);
+        let mut b = committed(g);
+        b.local(Event::Reply(agreeing(rejected())));
+        b.independent(Effect(consequence(), None));
+        assert_eq!(b.history().response(), StopOnRejection);
+        assert_eq!(b.history().assessment(), ExactCommitment);
+        assert_eq!(b.retained(), Some([28, 36]));
+        b.settlement(Settlement {
+            reply: Some(agreeing(rejected())),
+            effect: Some(consequence()),
+            at: 53,
+            ..proof(g)
+        });
+        assert_eq!(b.retained(), Some([16, 24]));
+        assert_eq!(b.history().response(), StopOnRejection);
+    }
+
+    #[test]
+    fn spare_capacity_never_lifts_quarantine() {
+        let mut g = grant();
+        g.load.backing = [90, 99];
+        let mut a = committed(g);
+        a.independent(OwnerLost(Some(24)));
+        a.independent(Effect(consequence(), None));
+        assert_eq!(a.history().assessment(), ExactCommitment);
+        assert_eq!(a.retained(), Some([28, 36]));
+        assert!(a.quarantined());
+        a.settlement(Settlement { effect: Some(consequence()), at: 53, ..proof(g) });
+        assert_eq!(a.retained(), Some([16, 24]));
+        assert_eq!(a.fresh(), Fresh::Quarantined);
+        for loss in [Account::restart, Account::recording_lost, Account::dispute] {
+            for settled in [false, true] {
+                let mut b = committed(g);
+                if settled {
+                    b.settlement(proof(g));
+                    assert_eq!(b.retained(), Some([16, 24]));
+                    assert_eq!(b.fresh(), Fresh::NeedsIndependentAssessment);
+                }
+                assert!(!b.quarantined());
+                loss(&mut b);
+                assert_quarantined_peak(&b);
+                b.settlement(proof(g));
+                assert_quarantined_peak(&b);
+            }
+        }
+    }
+
+    #[test]
+    fn only_complete_current_original_disposal_and_extinction_count() {
+        let g = grant();
+        let s = proof(g);
+        let x = id(44);
+        for bad in [
+            Settlement { grant: Grant { owner: x, ..g }, ..s },
+            Settlement { grant: Grant { allocation: x, ..g }, ..s },
+            Settlement { grant: Grant { generation: x, ..g }, ..s },
+            Settlement { submission: Act { observation: x, ..transfer() }, ..s },
+            Settlement { entry: missing(), ..s },
+            Settlement { at: 23, ..s },
+            Settlement { independent: false, ..s },
+            Settlement { irreversible_disposal: false, ..s },
+            Settlement { external_copies_gone: false, ..s },
+            Settlement { rights_extinct: false, ..s },
+        ] {
+            for late in [false, true] {
+                let mut a = committed(g);
+                if late {
+                    a.settlement(s);
+                    assert_eq!(a.retained(), Some([16, 24]));
+                }
+                a.settlement(bad);
+                assert!(a.quarantined());
+                assert_eq!(a.retained(), Some([28, 36]));
+                a.settlement(s);
+                assert_eq!(a.retained(), Some([28, 36]));
+                assert_eq!(a.history().assessment(), ExactCommitment);
+            }
+        }
+    }
+
+    #[test]
+    fn delayed_creation_defeats_settlement_in_either_order() {
+        let g = grant();
+        let job = Some(id(8));
+        let updated = Settlement { effect: Some(consequence()), job, at: 53, ..proof(g) };
+
+        let mut late = committed(g);
+        late.settlement(proof(g));
+        assert_eq!(late.retained(), Some([16, 24]));
+        late.independent(Effect(consequence(), job));
+        assert_quarantined_peak(&late);
+        late.settlement(updated);
+        assert_quarantined_peak(&late);
+        assert_eq!(late.history().assessment(), ExactCommitment);
+
+        let observed = |effect| {
+            let mut a = committed(g);
+            a.independent(Effect(effect, job));
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert!(!a.quarantined());
+            assert_eq!(a.retained(), Some([28, 36]));
+            a
+        };
+        let mut clean = observed(consequence());
+        clean.settlement(updated);
+        assert_eq!(clean.retained(), Some([16, 24]));
+        assert_eq!(clean.fresh(), Fresh::NeedsIndependentAssessment);
+
+        for (effect, evidence) in [
+            (consequence(), proof(g)),
+            (consequence(), Settlement { at: 52, ..updated }),
+            (consequence(), Settlement { job: Some(id(45)), ..updated }),
+            (Act { disposition: id(46), ..consequence() }, updated),
+        ] {
+            let mut a = observed(effect);
+            a.settlement(evidence);
+            assert_quarantined_peak(&a);
         }
     }
 }
