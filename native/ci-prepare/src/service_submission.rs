@@ -682,8 +682,12 @@ mod reservation {
         // Repeating the original must not displace a distinct observation.
         latest_other_empty: Option<u64>,
         selected_empty: Option<u64>,
+        // Only the first accepted times can support settlement.
         disposed: Option<u64>,
         extinct: Option<u64>,
+        // Use the earliest times only to challenge sightings.
+        earliest_disposal: Option<u64>,
+        earliest_extinction: Option<u64>,
         // Keep sightings separate from the acquisition required for custody.
         sighted: Option<Holding>,
         latest_possession: Option<u64>,
@@ -994,9 +998,11 @@ mod reservation {
                 }
                 Fact::Disposed(h, at) if c.holding() == Some(h) && h.at < at => {
                     c.disposed.get_or_insert(at);
+                    c.earliest_disposal = Some(c.earliest_disposal.map_or(at, |t| t.min(at)));
                 }
                 Fact::Extinct(h, at) if c.holding() == Some(h) && h.at < at => {
                     c.extinct.get_or_insert(at);
+                    c.earliest_extinction = Some(c.earliest_extinction.map_or(at, |t| t.min(at)));
                 }
                 Fact::Survives(holder, copy, how) => {
                     let key = (holder, copy);
@@ -1015,10 +1021,10 @@ mod reservation {
                     || matches!(c.first_known, Some(known) if known != (h.copy, h.at))
                     || matches!(c.survivor, Some(key) if key != (h.holder, h.copy));
 
-                // Each fixed end must follow the latest comparable sighting of its kind.
+                // The latest sighting must precede the earliest end of its kind.
                 for (latest, end) in [
-                    (c.latest_possession, c.disposed),
-                    (c.latest_right, c.extinct),
+                    (c.latest_possession, c.earliest_disposal),
+                    (c.latest_right, c.earliest_extinction),
                 ] {
                     if let (Some(seen), Some(end)) = (latest, end) {
                         conflict |= seen > end;
@@ -3618,6 +3624,124 @@ mod tests {
             outstanding(&b);
             note(&mut b, Fact::Sighted(h, what, Some(58)));
             assert_quarantined_peak(&b);
+        }
+    }
+
+    #[test]
+    fn an_earlier_end_rechecks_provisional_settlement() {
+        let h = launcher();
+        let outcomes: [(u64, fn(&Account)); 3] = [
+            (56, reduced),
+            (57, outstanding),
+            (58, assert_quarantined_peak),
+        ];
+        for (seen, check) in outcomes {
+            for (what, disposal, extinction, earlier) in [
+                (Possession, 59, 57, Fact::Disposed(h, 57)),
+                (LiveRight, 57, 59, Fact::Extinct(h, 57)),
+            ] {
+                let mut a = activated();
+                assert_eq!(observe_start(&mut a, startup()), B::SuppliedFactsMatch);
+                possession(&mut a, h);
+                note(&mut a, Fact::Disposed(h, disposal));
+                note(&mut a, Fact::Extinct(h, extinction));
+                note(&mut a, Fact::Sighted(h, what, Some(seen)));
+                a.settlement(final_account());
+                reduced(&a);
+                note(&mut a, earlier);
+                check(&a);
+
+                note(&mut a, Fact::Sighted(h, what, Some(56)));
+                note(&mut a, Fact::Disposed(h, 59));
+                note(&mut a, Fact::Extinct(h, 59));
+                a.settlement(final_account());
+                check(&a);
+                assert_eq!(observe_start(&mut a, startup()), B::SuppliedFactsMatch);
+                assert_eq!(a.history().assessment(), ExactCommitment);
+                assert_eq!(a.history().response(), StopUncertain);
+            }
+        }
+    }
+
+    #[test]
+    fn uncertainty_and_repeats_cannot_hide_a_conflict_in_any_arrival_order() {
+        let h = launcher();
+        for what in [Possession, LiveRight] {
+            let end = |at| match what {
+                Possession => Fact::Disposed(h, at),
+                LiveRight => Fact::Extinct(h, at),
+            };
+            let seen = || Fact::Sighted(h, what, Some(58));
+            for [left, right] in [[59, 57], [57, 59]] {
+                for [first, next, last] in [
+                    [seen(), end(left), end(right)],
+                    [end(left), seen(), end(right)],
+                    [end(left), end(right), seen()],
+                ] {
+                    let mut a = activated();
+                    possession(&mut a, h);
+                    note(&mut a, first);
+                    note(&mut a, Fact::Sighted(h, what, None));
+                    outstanding(&a);
+                    note(&mut a, next);
+                    note(&mut a, Fact::Sighted(h, what, Some(56)));
+                    note(&mut a, end(59));
+                    note(&mut a, last);
+                    assert_quarantined_peak(&a);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_later_report_cannot_bring_settlement_forward() {
+        let h = launcher();
+        for (disposal, extinction) in [(61, 58), (57, 61)] {
+            let mut a = activated();
+            possession(&mut a, h);
+            note(&mut a, Fact::Disposed(h, disposal));
+            note(&mut a, Fact::Extinct(h, extinction));
+            cleared(&mut a);
+            for at in [60, 61] {
+                a.settlement(Settlement { at, ..final_account() });
+                outstanding(&a);
+            }
+            note(&mut a, Fact::Disposed(h, 63));
+            note(&mut a, Fact::Extinct(h, 63));
+            a.settlement(Settlement { at: 62, ..final_account() });
+            reduced(&a);
+        }
+    }
+
+    #[test]
+    fn only_valid_ends_for_the_known_holding_can_dispute_a_reduction() {
+        let h = launcher();
+        let o = origin();
+        let x = id(75);
+        let mut a = activated();
+        cleared(&mut a); // No acquisition yet.
+        possession(&mut a, h);
+        for what in [Possession, LiveRight] {
+            note(&mut a, Fact::Sighted(h, what, Some(58)));
+        }
+        note(&mut a, Fact::Disposed(h, 59));
+        note(&mut a, Fact::Extinct(h, 59));
+        a.settlement(final_account());
+        reduced(&a);
+        for (source, copy, at) in [
+            (Origin { grant: Grant { generation: x, ..o.grant }, ..o }, h, 57),
+            (Origin { exchange: RecoveryExchange { generation: x, ..o.exchange }, ..o }, h, 57),
+            (Origin { endpoint: Endpoint { creation: x, ..o.endpoint }, ..o }, h, 57),
+            (o, Holding { holder: x, ..h }, 57),
+            (o, Holding { copy: x, ..h }, 57),
+            (o, Holding { at: 54, ..h }, 57),
+            (o, h, 54),
+            (o, h, h.at),
+        ] {
+            for fact in [Fact::Disposed(copy, at), Fact::Extinct(copy, at)] {
+                a.bootstrap(binding(), Some((source, fact)));
+                reduced(&a);
+            }
         }
     }
 
