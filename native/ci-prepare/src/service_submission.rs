@@ -588,6 +588,9 @@ mod reservation {
 
     // One indivisible request charge. Supply a single independent account
     // through the stated acts, covering all original objects and routes.
+    // Set independent only for fresh proof under continuing protection
+    // through disposal and irreversible extinction of the original fixed
+    // right on every route. A sighting, silence or expiry cannot supply it.
     #[derive(Clone, Copy)]
     pub(super) struct Settlement {
         pub grant: Grant,
@@ -602,6 +605,34 @@ mod reservation {
         pub external_copies_gone: bool,
         // Includes queued, transferred and restored rights to use or recreate.
         pub rights_extinct: bool,
+    }
+
+    // One manager right to realise the original fixed effect. The actual
+    // submission includes the entire offer and manager association.
+    #[derive(Clone, Copy)]
+    pub(super) struct QueuedRight {
+        pub grant: Grant,
+        pub submission: Act,
+        pub fixed: Id,
+    }
+
+    pub(super) enum QueueFact {
+        // One historical sighting. Inclusive effective bounds on the
+        // submission and settlement scale, never the discovery time.
+        // None means definite exposure with unavailable or incomparable time.
+        Sighted(Option<(u64, u64)>),
+        // Positive continuing survival through every settlement in this
+        // history. A historical sighting alone cannot establish this.
+        Survives,
+    }
+
+    #[derive(Default)]
+    struct QueueEvidence {
+        // Different sightings may supply the two maxima.
+        latest_start: Option<u64>,
+        latest_end: Option<u64>,
+        unordered: bool,
+        survives: bool,
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -820,6 +851,7 @@ mod reservation {
         supported: bool,
         ever_reduced: bool, // Survives loss of current custody evidence.
         disputed: bool,
+        queue: QueueEvidence,
         copies: Copies,
     }
 
@@ -879,6 +911,7 @@ mod reservation {
                 supported: false,
                 ever_reduced: false,
                 disputed: false,
+                queue: QueueEvidence::default(),
                 copies: Copies::default(),
             }
         }
@@ -950,6 +983,47 @@ mod reservation {
             self.extend();
             self.record.independent(event);
             self.reconcile_effect();
+        }
+
+        // Report after establishing the exact hand-off, in either order
+        // with settlement. Some requires an independent original linking
+        // the live manager right to this grant, request and submission.
+        // Supply None for missing or dependent attribution, including
+        // self-reports, matching numbers, times or a reply alone.
+        pub(super) fn observe_queue(&mut self, original: Option<(QueuedRight, QueueFact)>) {
+            let Some((right, fact)) = original else { return };
+            let act = right.submission;
+            if right.grant != self.grant || self.record.exposure().submission != Some(act)
+                || act.rights != super::Rights::Fixed(right.fixed)
+                || self.record.assessment() != Assessment::ExactCommitment
+            {
+                return;
+            }
+            let Some((_, submitted)) = act.when else { return };
+            let q = &mut self.queue;
+            match fact {
+                QueueFact::Survives => q.survives = true,
+                QueueFact::Sighted(Some((start, end))) if submitted < start && start <= end => {
+                    q.latest_start = q.latest_start.max(Some(start));
+                    q.latest_end = q.latest_end.max(Some(end));
+                }
+                // Missing, malformed or not strictly after the hand-off.
+                QueueFact::Sighted(_) => q.unordered = true,
+            }
+            self.reconcile_queue();
+        }
+
+        // Every consistent claim counts, even without credit. One strictly
+        // later sighting refutes it. All sightings must strictly precede
+        // the earliest claim to leave a reduction intact.
+        fn reconcile_queue(&mut self) {
+            let Some(at) = self.copies.earliest_claim else { return };
+            let q = &self.queue;
+            if q.survives || q.latest_start > Some(at) {
+                self.dispute();
+            } else {
+                self.supported &= !q.unordered && q.latest_end < Some(at);
+            }
         }
 
         pub(super) fn restart(&mut self) {
@@ -1239,6 +1313,7 @@ mod reservation {
             self.disputed |= !consistent || c.claim_conflict();
             self.supported = !self.disputed && c.clear(s.at);
             self.reconcile_effect();
+            self.reconcile_queue();
             self.ever_reduced |= self.supported;
         }
     }
@@ -5545,6 +5620,269 @@ mod tests {
             let seen = a.report_sighting(b, o, launcher(), LiveRight, Some(58), Some(id(82)));
             assert!(seen.is_none());
             assert_eq!(a.closure_comparison(), C::Incomparable);
+        }
+    }
+
+    use super::reservation::{QueueFact, QueuedRight};
+
+    fn queued_right() -> QueuedRight {
+        QueuedRight { grant: grant(), submission: transfer(), fixed: id(30) }
+    }
+
+    fn sight(a: &mut Account, when: Option<(u64, u64)>) {
+        a.observe_queue(Some((queued_right(), QueueFact::Sighted(when))));
+    }
+
+    fn hand_off_only(a: &Account) {
+        let r = a.history();
+        let e = r.exposure();
+        assert_eq!(r.accounting_history(), (false, Sends::One(send()), None));
+        assert_eq!(r.assessment(), ExactCommitment);
+        assert_eq!(r.response(), StopUncertain);
+        assert_eq!(e.submission, Some(transfer()));
+        assert_eq!(e.fixed, Some(id(30)));
+        assert_eq!((e.effect, e.first_job, e.discretion), (None, None, None));
+        assert!(!e.repeated_submission && !e.repeated_effect && !e.unknown_rights);
+    }
+
+    fn queue_conflict(a: &Account) {
+        assert_quarantined_peak(a);
+        assert_eq!(a.fresh(), Fresh::Quarantined);
+        hand_off_only(a);
+    }
+
+    #[test]
+    fn the_queued_right_alone_disproves_extinction_in_either_order() {
+        let s = proof(grant());
+        for scoped in [false, true] {
+            for claim_first in [false, true] {
+                let mut a = committed(grant());
+                if scoped {
+                    a.bootstrap(binding(), None); // No custody proof for credit.
+                }
+                if claim_first {
+                    a.settlement(s);
+                    if scoped { outstanding(&a) } else { reduced(&a) }
+                }
+                sight(&mut a, Some((46, 46)));
+                if !claim_first {
+                    outstanding(&a);
+                    a.settlement(s);
+                }
+                queue_conflict(&a);
+
+                if scoped {
+                    note(&mut a, Fact::Originals(&creation(binding().designated), None));
+                    note(&mut a, Fact::Empty(60));
+                }
+                for _ in 0..2 {
+                    a.observe_queue(None);
+                    sight(&mut a, Some((44, 44)));
+                    a.settlement(Settlement { at: 60, ..s });
+                    queue_conflict(&a);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn discovery_order_cannot_move_the_first_extinction_claim() {
+        for [first, second] in [[45, 60], [60, 45]] {
+            for seen_first in [false, true] {
+                let mut a = committed(grant());
+                a.bootstrap(binding(), None);
+                if seen_first {
+                    sight(&mut a, Some((46, 46)));
+                }
+                for at in [first, second, 60] {
+                    sight(&mut a, Some((42, 44)));
+                    a.settlement(Settlement { at, ..proof(grant()) });
+                    a.observe_queue(None);
+                }
+                if !seen_first {
+                    outstanding(&a);
+                    sight(&mut a, Some((46, 46)));
+                }
+                queue_conflict(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn a_historical_sighting_can_precede_complete_disposal_but_cannot_supply_it() {
+        let s = Settlement { at: 60, ..proof(grant()) };
+        for late in [false, true] {
+            let mut a = committed(grant());
+            if late {
+                a.settlement(s);
+                reduced(&a);
+            }
+            for _ in 0..2 {
+                sight(&mut a, Some((46, 46)));
+                hand_off_only(&a);
+                if late { reduced(&a) } else { outstanding(&a) }
+            }
+            a.settlement(s);
+            reduced(&a);
+            a.settlement(proof(grant()));
+            queue_conflict(&a);
+            a.settlement(s);
+            queue_conflict(&a);
+        }
+
+        for bad in [
+            Settlement { independent: false, ..s },
+            Settlement { irreversible_disposal: false, ..s },
+            Settlement { external_copies_gone: false, ..s },
+            Settlement { rights_extinct: false, ..s },
+        ] {
+            let mut a = committed(grant());
+            sight(&mut a, Some((46, 46)));
+            a.settlement(bad);
+            queue_conflict(&a);
+        }
+    }
+
+    #[test]
+    fn continuing_survival_is_stronger_than_an_untimed_sighting() {
+        let s = Settlement { at: 60, ..proof(grant()) };
+        for late in [false, true] {
+            let mut a = committed(grant());
+            if late {
+                a.settlement(s);
+                reduced(&a);
+            }
+            sight(&mut a, None);
+            outstanding(&a);
+            a.observe_queue(Some((queued_right(), QueueFact::Survives)));
+            if !late {
+                outstanding(&a);
+                a.settlement(s);
+            }
+            queue_conflict(&a);
+            sight(&mut a, Some((46, 46)));
+            a.settlement(s);
+            queue_conflict(&a);
+        }
+    }
+
+    #[test]
+    fn uncertain_order_blocks_credit_but_cannot_mask_a_later_sighting() {
+        let s = proof(grant());
+        for when in [
+            None, Some((23, 24)), Some((46, 44)), Some((45, 45)),
+            Some((44, 45)), Some((45, 46)), Some((40, u64::MAX)),
+        ] {
+            for prior in [false, true] {
+                let mut a = committed(grant());
+                if prior {
+                    a.settlement(s);
+                    reduced(&a);
+                }
+                sight(&mut a, when);
+                sight(&mut a, Some((44, 44)));
+                for at in [45, 60] {
+                    a.settlement(Settlement { at, ..s });
+                    outstanding(&a);
+                    hand_off_only(&a);
+                }
+                sight(&mut a, Some((46, 47)));
+                queue_conflict(&a);
+            }
+
+            let mut a = committed(grant());
+            sight(&mut a, Some((46, 47)));
+            sight(&mut a, when);
+            sight(&mut a, Some((44, 44)));
+            outstanding(&a);
+            a.settlement(s);
+            queue_conflict(&a);
+        }
+    }
+
+    #[test]
+    fn a_gap_preserves_actual_reduction_history_and_separate_eligibility() {
+        for prior in [false, true] {
+            let mut a = committed(grant());
+            if prior {
+                a.settlement(proof(grant()));
+                reduced(&a);
+            }
+            sight(&mut a, None);
+            a.settlement(proof(grant()));
+            outstanding(&a);
+            a.local(Event::Reply(agreeing(accepted())));
+            assert_eq!(a.quarantined(), prior);
+            assert_eq!(a.retained(), Some([28, 36]));
+        }
+
+        let mut a = committed(grant());
+        a.independent(OwnerLost(Some(24)));
+        sight(&mut a, Some((46, 46)));
+        a.settlement(Settlement { at: 60, ..proof(grant()) });
+        assert_eq!(a.retained(), Some([16, 24]));
+        assert_eq!(a.fresh(), Fresh::Quarantined);
+        hand_off_only(&a);
+    }
+
+    #[test]
+    fn only_the_independently_attributed_fixed_right_can_challenge_this_charge() {
+        let q = queued_right();
+        let g = q.grant;
+        let t = q.submission;
+        let r = request();
+        let x = id(86);
+        let check = |other| {
+            let mut a = committed(g);
+            for late in [false, true] {
+                a.observe_queue(None);
+                a.observe_queue(Some((other, QueueFact::Sighted(None))));
+                a.observe_queue(Some((other, QueueFact::Sighted(Some((46, 46))))));
+                a.observe_queue(Some((other, QueueFact::Survives)));
+                if !late {
+                    outstanding(&a);
+                    a.settlement(proof(g));
+                }
+                reduced(&a);
+                hand_off_only(&a);
+            }
+            sight(&mut a, Some((46, 46)));
+            queue_conflict(&a);
+        };
+        check(QueuedRight { fixed: x, ..q });
+        for grant in [
+            Grant { owner: x, ..g },
+            Grant { allocation: x, ..g },
+            Grant { generation: x, ..g },
+            Grant { load: Load { surviving: 0, ..g.load }, ..g },
+        ] {
+            check(QueuedRight { grant, ..q });
+        }
+        for submission in [
+            Act { observation: x, ..t },
+            Act { disposition: x, ..t },
+            Act { submitter: Some(x), ..t },
+            Act { current: None, ..t },
+            Act { when: Some((21, 22)), ..t },
+            Act { rights: Rights::Fixed(x), ..t },
+            Act { rights: Rights::Discretion(q.fixed), ..t },
+        ] {
+            check(QueuedRight { submission, ..q });
+        }
+        for request in [
+            Request { original: x, ..r },
+            Request { correlation: x, ..r },
+            Request { manager: x, ..r },
+            Request { boot: x, ..r },
+            Request { association: x, ..r },
+            Request { generation: x, ..r },
+        ] {
+            let offer = Offer { request, ..offer() };
+            let submission = Act { offer: Some(offer), ..t };
+            let grant = Grant { proposal: Proposal { offer, ..proposal() }, ..g };
+            check(QueuedRight { submission, ..q });
+            check(QueuedRight { grant, ..q });
+            check(QueuedRight { grant, submission, ..q });
         }
     }
 }
