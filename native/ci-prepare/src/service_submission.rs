@@ -586,6 +586,43 @@ mod reservation {
         Matched,
     }
 
+    // Earlier designation for the grant, including its owner, protection,
+    // allocation and generation. One additive resource in one unit.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) struct RecoveryScope {
+        pub grant: Grant,
+        pub backing: [Id; 2], // Original local and ancestor objects.
+        pub resource: Id,
+        pub unit: Id,
+        pub constraint: Id, // Applicable recovery constraint, distinct from startup terms.
+        pub routes: Id, // Original population of all applicable recovery routes.
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) enum Measure {
+        HardTotal, // Effective upper bound on simultaneous recovery across all routes.
+        Configured,
+        SingleRoute,
+        Free,
+        Occupied,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Reading {
+        pub original: Id,
+        pub scope: RecoveryScope,
+        pub measure: Measure,
+        pub units: u64,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) struct LimitLink {
+        pub original: Id,
+        pub reading: Id,
+        pub scope: RecoveryScope,
+        pub submission: Act,
+    }
+
     // One indivisible request charge. Supply a single independent account
     // through the stated acts, covering all original objects and routes.
     // Set independent only for fresh proof under continuing protection
@@ -838,6 +875,8 @@ mod reservation {
     pub(super) struct Account {
         grant: Grant,
         cover: Cover,
+        headroom_scope: Option<RecoveryScope>,
+        first_shortfall: Option<(Id, u64)>,
         // Independent meaning of the original offer, fixed before any
         // commitment. Supply None for missing or dependent terms.
         constraint: Option<RecoveryConstraint>,
@@ -901,6 +940,8 @@ mod reservation {
             Self {
                 grant,
                 cover,
+                headroom_scope: None,
+                first_shortfall: None,
                 constraint: constraint.filter(|t| record.bound_recovery(t.offer)),
                 record,
                 startup_original: None,
@@ -914,6 +955,59 @@ mod reservation {
                 queue: QueueEvidence::default(),
                 copies: Copies::default(),
             }
+        }
+
+        // Supply the independent designation before any commitment. Use
+        // bind alone for missing or dependent terms. No later selection.
+        pub(super) fn bind_with_recovery_scope(
+            grant: Grant,
+            constraint: Option<RecoveryConstraint>,
+            basis: RequestBasis,
+            proposed: Option<Proposal>,
+            protection: Protection,
+            competing_claim: Option<Id>,
+            earlier: RecoveryScope,
+        ) -> Self {
+            let mut a = Self::bind(grant, constraint, basis, proposed, protection, competing_claim);
+            if a.cover == Cover::Matched && earlier.grant == grant {
+                a.headroom_scope = Some(earlier);
+            }
+            a
+        }
+
+        // Supply after the exact hand-off, even after settlement. Require
+        // independent originals for the reading and its application at that
+        // act. Use None for gaps, self-reports, time or labels alone, or a
+        // later loss. Identity checks cannot prove independence, effective
+        // enforcement or complete route coverage. The protection, act, link
+        // and reading originals share one reference space. Retain them separately.
+        // This comparison requires four distinct originals.
+        pub(super) fn observe_headroom(
+            &mut self,
+            link: Option<LimitLink>,
+            reading: Option<Reading>,
+        ) {
+            let (Some(l), Some(r)) = (link, reading) else { return };
+            let Prior::Earlier(protection) = self.grant.proposal.protection else { return };
+            let act = l.submission;
+            if self.headroom_scope != Some(l.scope) || r.scope != l.scope || l.reading != r.original
+                || self.record.exposure().submission != Some(act)
+                || self.record.assessment() != Assessment::ExactCommitment
+                || act.observation == protection
+                || [protection, act.observation, l.original].contains(&r.original)
+                || [protection, act.observation].contains(&l.original)
+            {
+                return;
+            }
+            if matches!(r.measure, Measure::HardTotal) && r.units < self.grant.load.recovery {
+                self.first_shortfall.get_or_insert((r.original, r.units));
+                self.dispute();
+            }
+        }
+
+        // First contrary original and bound only. Absence gives no assurance.
+        pub(super) fn headroom_conflict(&self) -> Option<(Id, u64)> {
+            self.first_shortfall
         }
 
         pub(super) fn cover(&self) -> &Cover {
@@ -5884,5 +5978,286 @@ mod tests {
             check(QueuedRight { grant, ..q });
             check(QueuedRight { grant, submission, ..q });
         }
+    }
+
+    use super::reservation::{LimitLink, Measure, Reading, RecoveryScope};
+
+    fn recovery_scope(grant: Grant) -> RecoveryScope {
+        RecoveryScope {
+            grant,
+            backing: [id(87), id(88)],
+            resource: id(89),
+            unit: id(90),
+            constraint: id(91),
+            routes: id(92),
+        }
+    }
+
+    fn hard_total(g: Grant, units: u64) -> Reading {
+        Reading { original: id(93), scope: recovery_scope(g), measure: Measure::HardTotal, units }
+    }
+
+    fn limit_link(g: Grant) -> LimitLink {
+        LimitLink {
+            original: id(94),
+            reading: id(93),
+            scope: recovery_scope(g),
+            submission: transfer(),
+        }
+    }
+
+    fn designated(g: Grant, earlier: RecoveryScope, protection: Protection) -> Account {
+        Account::bind_with_recovery_scope(
+            g, Some(constraint()), BoundRequest, Some(g.proposal), protection, None, earlier,
+        )
+    }
+
+    fn designated_commitment(g: Grant) -> Account {
+        let mut a = designated(g, recovery_scope(g), Protection::Earlier(g));
+        a.local(Event::SendEntered(send()));
+        a.independent(Actionable(transfer()));
+        a
+    }
+
+    #[test]
+    fn five_disproves_six_at_the_hand_off_even_after_reduction_or_with_spare_backing() {
+        let mut spare = grant();
+        spare.load.backing = [90, 99];
+        assert_eq!(grant().load.backing, [28, 36]);
+        for g in [grant(), spare] {
+            assert_eq!((g.load.recovery, g.load.competing), (6, 7));
+            let link = limit_link(g);
+            let five = hard_total(g, 5);
+            let check = |a: &Account| {
+                assert_eq!(a.headroom_conflict(), Some((id(93), 5)));
+                assert_eq!(a.cover(), &Cover::Matched);
+                assert_quarantined_peak(a);
+                assert_eq!(a.fresh(), Fresh::Quarantined);
+                hand_off_only(a);
+            };
+            for late in [false, true] {
+                let mut a = designated_commitment(g);
+                outstanding(&a);
+                if late {
+                    a.settlement(proof(g));
+                    reduced(&a);
+                }
+                a.observe_headroom(Some(link), Some(five));
+                check(&a);
+                for at in [45, 60] {
+                    a.settlement(Settlement { at, ..proof(g) });
+                    a.observe_headroom(None, None);
+                    check(&a);
+                    a.observe_headroom(Some(link), Some(five));
+                    for units in [6, 7, 4] {
+                        let reading = id(100 + units);
+                        a.observe_headroom(
+                            Some(LimitLink { original: id(110 + units), reading, ..link }),
+                            Some(Reading { original: reading, units, ..five }),
+                        );
+                        check(&a);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_strict_shortfall_against_the_actual_demand_counts() {
+        for recovery in [1, 5, 6, 7] {
+            let mut g = grant();
+            g.load.recovery = recovery;
+            g.load.backing = [90, 99];
+            let peak = Some([22 + recovery, 30 + recovery]);
+            for units in [recovery - 1, recovery, u64::MAX] {
+                let mut a = designated_commitment(g);
+                a.observe_headroom(Some(limit_link(g)), Some(hard_total(g, units)));
+                assert_eq!(a.retained(), peak);
+                hand_off_only(&a);
+                if units < recovery {
+                    assert_eq!(a.headroom_conflict(), Some((id(93), units)));
+                    assert_eq!(a.fresh(), Fresh::Quarantined);
+                } else {
+                    assert_eq!(a.headroom_conflict(), None);
+                    assert_eq!(a.fresh(), Fresh::Outstanding);
+                    a.settlement(proof(g));
+                    a.observe_headroom(Some(limit_link(g)), Some(hard_total(g, units)));
+                    assert_eq!(a.retained(), Some([10 + recovery, 18 + recovery]));
+                    assert_eq!(a.fresh(), Fresh::NeedsIndependentAssessment);
+                }
+            }
+        }
+    }
+
+    fn no_shortfall(link: Option<LimitLink>, reading: Option<Reading>) {
+        let g = grant();
+        let mut a = designated_commitment(g);
+        a.observe_headroom(link, reading);
+        assert_eq!(a.headroom_conflict(), None);
+        outstanding(&a);
+        a.settlement(proof(g));
+        a.observe_headroom(link, reading);
+        assert_eq!(a.headroom_conflict(), None);
+        reduced(&a);
+        hand_off_only(&a);
+        a.observe_headroom(
+            Some(LimitLink { original: id(96), reading: id(97), ..limit_link(g) }),
+            Some(Reading { original: id(97), ..hard_total(g, 5) }),
+        );
+        assert_quarantined_peak(&a);
+        a.observe_headroom(link, reading);
+        assert_eq!(a.headroom_conflict(), Some((id(97), 5)));
+        assert_quarantined_peak(&a);
+    }
+
+    #[test]
+    fn only_an_independently_linked_effective_total_at_the_actual_act_counts() {
+        let g = grant();
+        let l = limit_link(g);
+        let r = hard_total(g, 5);
+        let t = transfer();
+        let x = id(95);
+        no_shortfall(Some(l), Some(hard_total(g, 6)));
+        no_shortfall(None, Some(r));
+        no_shortfall(Some(l), None);
+        for measure in [
+            Measure::Configured, Measure::SingleRoute, Measure::Free, Measure::Occupied,
+        ] {
+            no_shortfall(Some(l), Some(Reading { measure, ..r }));
+        }
+        no_shortfall(Some(l), Some(Reading { original: x, ..r }));
+        for original in [id(15), t.observation, r.original] {
+            no_shortfall(Some(LimitLink { original, ..l }), Some(r));
+        }
+        for original in [id(15), t.observation] {
+            no_shortfall(
+                Some(LimitLink { reading: original, ..l }), Some(Reading { original, ..r }),
+            );
+        }
+        for submission in [
+            consequence(),
+            Act { observation: x, ..t },
+            Act { when: Some((24, 25)), ..t },
+            Act { when: None, ..t },
+            Act { disposition: x, ..t },
+            Act { current: None, ..t },
+            Act { rights: Rights::Fixed(x), ..t },
+            Act { offer: None, ..t },
+        ] {
+            no_shortfall(Some(LimitLink { submission, ..l }), Some(r));
+        }
+    }
+
+    #[test]
+    fn neither_account_can_choose_or_change_the_earlier_scope() {
+        let g = grant();
+        let s = recovery_scope(g);
+        let l = limit_link(g);
+        let r = hard_total(g, 5);
+        let x = id(95);
+        let check = |scope| {
+            let other_link = LimitLink { scope, ..l };
+            let other_reading = Reading { scope, ..r };
+            no_shortfall(Some(other_link), Some(r));
+            no_shortfall(Some(l), Some(other_reading));
+            no_shortfall(Some(other_link), Some(other_reading));
+            let mut a = designated(g, scope, Protection::Earlier(g));
+            a.local(Event::SendEntered(send()));
+            a.independent(Actionable(transfer()));
+            a.observe_headroom(Some(l), Some(r));
+            if scope.grant != g {
+                a.observe_headroom(Some(other_link), Some(other_reading));
+            }
+            assert_eq!(a.headroom_conflict(), None);
+            outstanding(&a);
+        };
+        for scope in [
+            RecoveryScope { resource: x, ..s },
+            RecoveryScope { unit: x, ..s },
+            RecoveryScope { backing: [x, id(88)], ..s },
+            RecoveryScope { backing: [id(87), x], ..s },
+            RecoveryScope { constraint: x, ..s },
+            RecoveryScope { routes: x, ..s },
+        ] {
+            check(scope);
+        }
+        let other = Proposal { protection: Prior::Earlier(x), ..proposal() };
+        for grant in [
+            Grant { owner: x, ..g },
+            Grant { allocation: x, ..g },
+            Grant { generation: x, ..g },
+            Grant { proposal: other, ..g },
+            Grant { load: Load { backing: [90, 99], ..g.load }, ..g },
+            Grant { load: Load { recovery: 7, ..g.load }, ..g },
+        ] {
+            check(RecoveryScope { grant, ..s });
+        }
+    }
+
+    #[test]
+    fn the_limit_cannot_supply_missing_prior_protection_designation_or_hand_off() {
+        let g = grant();
+        let s = recovery_scope(g);
+        let report = |a: &mut Account| {
+            a.observe_headroom(Some(limit_link(g)), Some(hard_total(g, 5)));
+            assert_eq!(a.headroom_conflict(), None);
+        };
+        for protection in [Protection::Missing, Protection::Circular, Protection::Late] {
+            let mut a = designated(g, s, protection);
+            a.local(Event::SendEntered(send()));
+            a.independent(Actionable(transfer()));
+            report(&mut a);
+            assert_quarantined_peak(&a);
+        }
+        let mut a = committed(g);
+        report(&mut a);
+        outstanding(&a);
+        let mut b = designated(g, s, Protection::Earlier(g));
+        b.local(Event::SendEntered(send()));
+        report(&mut b);
+        outstanding(&b);
+        b.independent(Actionable(transfer()));
+        b.independent(Actionable(transfer()));
+        report(&mut b);
+        assert_quarantined_peak(&b);
+    }
+
+    #[test]
+    fn later_loss_does_not_backdate_a_limit_or_prevent_a_late_challenge() {
+        let g = grant();
+        let mut a = designated_commitment(g);
+        a.independent(OwnerLost(Some(24)));
+        a.settlement(proof(g));
+        // A later limit has no independent link to the hand-off.
+        a.observe_headroom(None, Some(Reading { original: id(98), ..hard_total(g, 5) }));
+        assert_eq!(a.headroom_conflict(), None);
+        assert_eq!(a.retained(), Some([16, 24]));
+        assert_eq!(a.fresh(), Fresh::Quarantined);
+        a.observe_headroom(Some(limit_link(g)), Some(hard_total(g, 5)));
+        assert_eq!(a.headroom_conflict(), Some((id(93), 5)));
+        assert_quarantined_peak(&a);
+        hand_off_only(&a);
+    }
+
+    #[test]
+    fn the_protection_original_cannot_also_identify_the_hand_off_for_headroom() {
+        let g = grant();
+        let submission = Act { observation: id(15), ..transfer() };
+        assert_eq!(g.proposal.protection, Prior::Earlier(submission.observation));
+        let link = LimitLink { submission, ..limit_link(g) };
+        let mut a = designated(g, recovery_scope(g), Protection::Earlier(g));
+        a.local(Event::SendEntered(send()));
+        a.independent(Actionable(submission));
+        let check = |a: &mut Account| {
+            a.observe_headroom(Some(link), Some(hard_total(g, 5)));
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert_eq!(a.headroom_conflict(), None);
+        };
+        check(&mut a);
+        outstanding(&a);
+        a.settlement(Settlement { submission, ..proof(g) });
+        reduced(&a);
+        check(&mut a);
+        reduced(&a);
     }
 }
