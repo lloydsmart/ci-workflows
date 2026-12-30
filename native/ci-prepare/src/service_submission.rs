@@ -668,6 +668,74 @@ mod reservation {
         Survives(Id, Id, Survival),
     }
 
+    use std::sync::{Arc, OnceLock};
+
+    // One extra launcher acquisition and one synthetic R -> T class 3
+    // inventory claim. Identify the event and the original claim separately.
+    #[derive(Clone, Copy)]
+    pub(super) struct Closure {
+        pub origin: Origin,
+        pub launcher: Holding,
+        pub event: Id,
+        pub claim: Id,
+    }
+
+    impl Closure {
+        fn covers(&self, o: Origin, h: Holding) -> bool {
+            self.origin.grant == o.grant && self.origin.exchange == o.exchange
+                && self.origin.endpoint == o.endpoint && self.launcher == h
+        }
+
+        fn matches(&self, other: Self) -> bool {
+            self.covers(other.origin, other.launcher)
+                && self.event == other.event && self.claim == other.claim
+        }
+    }
+
+    // One allocation per designation. Keep only the first matching originals.
+    struct Challenge {
+        target: Closure,
+        denial: OnceLock<Id>,
+        right: OnceLock<Id>,
+    }
+
+    #[must_use]
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum ClosureComparison {
+        Incomparable,
+        Contradiction,
+    }
+
+    // Only reporting an identified live right can produce this reference.
+    // It stays with that original and can affect only its own challenge.
+    pub(super) struct ReportedRight {
+        challenge: Arc<Challenge>,
+        original: Id,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Association {
+        pub closure: Closure,
+        pub sighting: Id,
+        pub original: Id, // Independent observation linking these originals.
+    }
+
+    impl ReportedRight {
+        // Supplemental evidence only, immediately or later. Supply None for
+        // missing, dependent or incomparable evidence, including time alone.
+        // Use one identity space for originals. Inequality cannot prove
+        // independence. A queued right implies neither discretion nor exercise.
+        pub(super) fn associate(&self, link: Option<Association>) {
+            let Some(link) = link else { return };
+            let c = &self.challenge;
+            if c.target.matches(link.closure) && link.sighting == self.original
+                && link.original != c.target.claim && link.original != self.original
+            {
+                c.right.get_or_init(|| self.original);
+            }
+        }
+    }
+
     #[derive(Default)]
     struct Copies {
         binding: Option<RecoveryBinding>,
@@ -698,6 +766,7 @@ mod reservation {
         earliest_claim: Option<u64>, // Adverse evidence only.
         reduced_before_scope: bool,
         custody_gap: bool, // Missing acquisition or uncertain exposure order.
+        challenge: Option<Arc<Challenge>>,
     }
 
     impl Copies {
@@ -914,6 +983,68 @@ mod reservation {
             target: Option<u64>,
         ) {
             let _ = self.account_bootstrap(earlier, observation, target);
+        }
+
+        // Fix the earlier bootstrap binding first. Independently designate
+        // the subject before either report. Neither report can select it.
+        pub(super) fn select_closure(&mut self, target: Closure) {
+            let Some(b) = self.copies.binding else { return };
+            let o = target.origin;
+            if o.grant == self.grant && o.exchange == b.exchange
+                && Some(o.endpoint) == b.designated.endpoint
+                && matches!(o.exchange.request, Prior::Earlier(_))
+                && self.record.bound_recovery(o.exchange.offer)
+            {
+                self.copies.challenge.get_or_insert_with(|| Arc::new(Challenge {
+                    target,
+                    denial: OnceLock::new(),
+                    right: OnceLock::new(),
+                }));
+            }
+        }
+
+        // Supply only an independently attributed original expressly denying
+        // any live right from this acquisition at this event. Otherwise None.
+        pub(super) fn observe_denial(&self, original: Option<Closure>) {
+            let (Some(c), Some(denial)) = (&self.copies.challenge, original) else { return };
+            if c.target.matches(denial) {
+                c.denial.get_or_init(|| denial.claim);
+            }
+        }
+
+        // Report each fresh independent sighting once here, even without a
+        // link. This replaces ordinary Fact::Sighted for that observation.
+        // Never derive a sighting from a claim. Supply None for a missing or
+        // dependent identity. Retain all originals, references and gaps
+        // separately. A later link needs only ReportedRight::associate.
+        pub(super) fn report_sighting(
+            &mut self,
+            earlier: RecoveryBinding,
+            o: Origin,
+            h: Holding,
+            what: Sighting,
+            at: Option<u64>,
+            original: Option<Id>,
+        ) -> Option<ReportedRight> {
+            self.bootstrap(earlier, Some((o, Fact::Sighted(h, what, at))));
+            let c = self.copies.challenge.as_ref()?;
+            let original = original?;
+            if matches!(what, Sighting::LiveRight) && c.target.covers(o, h)
+                && original != c.target.claim
+            {
+                Some(ReportedRight { challenge: Arc::clone(c), original })
+            } else {
+                None
+            }
+        }
+
+        // Historical challenge only. No reception, closure or authority follows.
+        pub(super) fn closure_comparison(&self) -> ClosureComparison {
+            match &self.copies.challenge {
+                Some(c) if c.denial.get().is_some() && c.right.get().is_some() =>
+                    ClosureComparison::Contradiction,
+                _ => ClosureComparison::Incomparable,
+            }
         }
 
         fn has_startup_basis(&self, source: StartupSource) -> bool {
@@ -5171,5 +5302,249 @@ mod tests {
         assert_eq!(a.history().response(), StopUncertain);
         assert_eq!(observe_response(&mut a, &retained_by(id(74))), B::Contradiction);
         assert_quarantined_peak(&a);
+    }
+
+    use super::reservation::{Association, Closure, ClosureComparison as C, ReportedRight};
+
+    fn closure() -> Closure {
+        Closure { origin: origin(), launcher: launcher(), event: id(80), claim: id(81) }
+    }
+
+    fn association() -> Association {
+        Association { closure: closure(), sighting: id(82), original: id(83) }
+    }
+
+    fn challenged() -> Account {
+        let mut a = activated();
+        a.bootstrap(binding(), None);
+        a.select_closure(closure());
+        a
+    }
+
+    fn right(a: &mut Account, original: Id) -> ReportedRight {
+        a.report_sighting(binding(), origin(), launcher(), LiveRight, Some(58), Some(original))
+            .unwrap()
+    }
+
+    #[test]
+    fn the_denial_and_the_link_survive_gaps_and_repeats_in_either_order() {
+        let link = association();
+        let h = launcher();
+        for denial_first in [false, true] {
+            let mut a = challenged();
+            let history = a.history().accounting_history();
+            if denial_first {
+                a.observe_denial(Some(closure()));
+            }
+            let seen = right(&mut a, link.sighting);
+            seen.associate(None);
+            a.observe_denial(None);
+            assert_eq!(a.closure_comparison(), C::Incomparable);
+            seen.associate(Some(link));
+            if !denial_first {
+                seen.associate(None);
+                seen.associate(Some(link));
+                assert_eq!(a.closure_comparison(), C::Incomparable);
+                a.observe_denial(Some(closure()));
+            }
+            assert_eq!(a.closure_comparison(), C::Contradiction);
+            possession(&mut a, h);
+            note(&mut a, Fact::Disposed(h, 57));
+            a.settlement(final_account());
+            outstanding(&a);
+            note(&mut a, Fact::Extinct(h, 59));
+            a.settlement(final_account());
+            reduced(&a);
+
+            seen.associate(None);
+            a.observe_denial(None);
+            assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+            assert_eq!(a.closure_comparison(), C::Contradiction);
+            a.observe_denial(Some(closure()));
+            seen.associate(Some(link));
+            a.settlement(final_account());
+            reduced(&a);
+            assert_eq!(a.closure_comparison(), C::Contradiction);
+            assert_eq!(a.history().accounting_history(), history);
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert_eq!(a.history().response(), StopUncertain);
+        }
+    }
+
+    #[test]
+    fn a_late_link_identifies_one_report_without_reentering_custody() {
+        let mut a = challenged();
+        let h = launcher();
+        let link = association();
+        possession(&mut a, h);
+        note(&mut a, Fact::Disposed(h, 57));
+        a.observe_denial(Some(closure()));
+        let other = right(&mut a, id(84));
+        let seen = right(&mut a, link.sighting);
+        note(&mut a, Fact::Extinct(h, 59));
+        a.settlement(final_account());
+
+        // Hold a shared borrow across association. No mutable account is
+        // available to repeat a sighting. Equal times cannot choose a report.
+        let settled = &a;
+        reduced(settled);
+        other.associate(Some(link));
+        seen.associate(None);
+        seen.associate(Some(Association { sighting: id(84), ..link }));
+        seen.associate(Some(Association { original: closure().claim, ..link }));
+        seen.associate(Some(Association { original: link.sighting, ..link }));
+        assert_eq!(settled.closure_comparison(), C::Incomparable);
+        seen.associate(Some(link));
+        assert_eq!(settled.closure_comparison(), C::Contradiction);
+        reduced(settled);
+        assert_eq!(settled.history().assessment(), ExactCommitment);
+        assert_eq!(settled.history().response(), StopUncertain);
+
+        // A genuinely new sighting still challenges the earlier extinction.
+        let fresh = a.report_sighting(binding(), origin(), h, LiveRight, Some(60), Some(id(85)));
+        assert!(fresh.is_some());
+        assert_quarantined_peak(&a);
+        assert_eq!(a.closure_comparison(), C::Contradiction);
+    }
+
+    #[test]
+    fn a_report_cannot_be_transferred_to_an_identical_account() {
+        let unstarted = || {
+            let mut a = account(grant());
+            a.bootstrap(binding(), None);
+            a.select_closure(closure());
+            a
+        };
+        let mut a = unstarted();
+        let b = unstarted();
+        b.observe_denial(Some(closure()));
+        let link = association();
+        let seen = right(&mut a, link.sighting);
+        seen.associate(Some(link));
+        assert_eq!(b.closure_comparison(), C::Incomparable);
+        assert_eq!(a.closure_comparison(), C::Incomparable);
+        a.observe_denial(Some(closure()));
+        assert_eq!(a.closure_comparison(), C::Contradiction);
+        assert_eq!(a.history().assessment(), Unresolved);
+        assert_eq!(a.history().response(), StopUncertain);
+        outstanding(&a);
+        assert_eq!(b.closure_comparison(), C::Incomparable);
+    }
+
+    #[test]
+    fn possession_and_unidentified_or_dependent_rights_still_enter_custody() {
+        for (what, original) in [
+            (Possession, Some(id(82))),
+            (LiveRight, None),
+            (LiveRight, Some(closure().claim)),
+        ] {
+            let mut a = challenged();
+            let h = launcher();
+            possession(&mut a, h);
+            cleared(&mut a);
+            a.settlement(final_account());
+            reduced(&a);
+            a.observe_denial(Some(closure()));
+            let seen = a.report_sighting(binding(), origin(), h, what, Some(59), original);
+            assert!(seen.is_none());
+            assert_quarantined_peak(&a);
+            assert_eq!(a.closure_comparison(), C::Incomparable);
+        }
+    }
+
+    #[test]
+    fn an_independent_link_needs_no_clock_and_cannot_repair_a_custody_gap() {
+        let mut a = challenged();
+        let h = launcher();
+        let link = association();
+        let seen = a.report_sighting(binding(), origin(), h, LiveRight, None, Some(link.sighting));
+        a.observe_denial(Some(closure()));
+        seen.unwrap().associate(Some(link));
+        assert_eq!(a.closure_comparison(), C::Contradiction);
+        possession(&mut a, h);
+        cleared(&mut a);
+        a.settlement(final_account());
+        outstanding(&a);
+    }
+
+    #[test]
+    fn neither_the_claim_nor_the_link_can_replace_the_designated_subject() {
+        let c = closure();
+        let o = c.origin;
+        let k = o.exchange;
+        let p = o.endpoint;
+        let h = c.launcher;
+        let x = id(84);
+        let mut stale = k;
+        stale.offer.request.generation = x;
+        let link = association();
+        for (origin, launcher, key) in [
+            (Origin { grant: Grant { generation: x, ..o.grant }, ..o }, h, c),
+            (Origin { grant: Grant { allocation: x, ..o.grant }, ..o }, h, c),
+            (Origin { exchange: stale, ..o }, h, c),
+            (Origin { exchange: RecoveryExchange { request: Prior::Earlier(x), ..k }, ..o }, h, c),
+            (Origin { exchange: RecoveryExchange { coordinator: x, ..k }, ..o }, h, c),
+            (Origin { exchange: RecoveryExchange { generation: x, ..k }, ..o }, h, c),
+            (Origin { exchange: RecoveryExchange { exchange: x, ..k }, ..o }, h, c),
+            (Origin { endpoint: Endpoint { object: x, ..p }, ..o }, h, c),
+            (Origin { endpoint: Endpoint { creation: x, ..p }, ..o }, h, c),
+            (o, Holding { holder: x, ..h }, c),
+            (o, Holding { copy: x, ..h }, c),
+            (o, Holding { at: 54, ..h }, c),
+            (o, h, Closure { event: x, ..c }),
+            (o, h, Closure { claim: x, ..c }),
+        ] {
+            let other = Closure { origin, launcher, ..key };
+            let mut a = challenged();
+            a.select_closure(other);
+            if key.event == c.event && key.claim == c.claim {
+                let wrong = a.report_sighting(
+                    binding(), origin, launcher, LiveRight, Some(58), Some(x),
+                );
+                assert!(wrong.is_none());
+            }
+            let seen = right(&mut a, link.sighting);
+            a.observe_denial(Some(other));
+            seen.associate(Some(link));
+            assert_eq!(a.closure_comparison(), C::Incomparable);
+            a.observe_denial(Some(c));
+            assert_eq!(a.closure_comparison(), C::Contradiction);
+
+            let mut b = challenged();
+            b.observe_denial(Some(c));
+            let seen = right(&mut b, link.sighting);
+            seen.associate(Some(Association { closure: other, ..link }));
+            assert_eq!(b.closure_comparison(), C::Incomparable);
+            seen.associate(Some(link));
+            assert_eq!(b.closure_comparison(), C::Contradiction);
+        }
+    }
+
+    #[test]
+    fn agreement_cannot_supply_a_missing_designation_or_earlier_binding() {
+        let b = binding();
+        let k = b.exchange;
+        let gap = Connection { endpoint: None, ..b.designated };
+        let mut stale = k;
+        stale.offer.activation_constraint = id(84);
+        for (exchange, designated, select) in [
+            (k, b.designated, false),
+            (k, gap, true),
+            (stale, b.designated, true),
+            (RecoveryExchange { request: Prior::Missing, ..k }, b.designated, true),
+            (RecoveryExchange { request: Prior::Circular(id(84)), ..k }, b.designated, true),
+        ] {
+            let mut a = activated();
+            let o = Origin { exchange, ..origin() };
+            let c = Closure { origin: o, ..closure() };
+            a.bootstrap(RecoveryBinding { exchange, designated }, None);
+            if select {
+                a.select_closure(c);
+            }
+            a.observe_denial(Some(c));
+            let seen = a.report_sighting(b, o, launcher(), LiveRight, Some(58), Some(id(82)));
+            assert!(seen.is_none());
+            assert_eq!(a.closure_comparison(), C::Incomparable);
+        }
     }
 }
