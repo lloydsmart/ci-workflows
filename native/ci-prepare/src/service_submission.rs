@@ -1055,47 +1055,42 @@ fn compare_startup(
 ) -> StartupComparison {
     use StartupComparison::*;
 
-    let (Some(terms), Some(start), Some((actual, observed))) = (earlier, original, effective)
-    else {
-        return Incomparable;
-    };
+    let Some(start) = original else { return Incomparable };
+    let Some(offer) = start.source.effect.offer else { return Incomparable };
     // Restrict comparison to an unambiguous recorded commitment and an
     // independently identified effect and job. A reply supplies neither.
     let e = history.exposure();
     if history.assessment() != Assessment::ExactCommitment
         || e.effect != Some(start.source.effect)
         || e.first_job != Some(start.source.job)
-        || start.source.effect.offer != Some(terms.offer)
-        || actual.source != start.source
+        || !history.bound_recovery(offer)
     {
         return Incomparable;
     }
-    // Only after attribution can a substitution contradict this startup.
-    if start.manager != terms.offer.request.manager
-        || start.boot != terms.offer.request.boot
-        || start.image != terms.image
-        || actual != start
+
+    // The bound request fixes manager and boot even without activation terms.
+    // Attribute each further account before using any of its fields.
+    let terms = earlier.filter(|t| t.offer == offer);
+    let effective = effective.filter(|(actual, _)| actual.source == start.source);
+    if start.manager != offer.request.manager
+        || start.boot != offer.request.boot
+        || matches!(terms, Some(t) if start.image != t.image)
+        || matches!(effective, Some((actual, _)) if actual != start)
     {
         return Contradiction;
     }
 
-    // A known violation on either side survives gaps elsewhere. Agreement
-    // cannot weaken the minimum for a fixed, dedicated recovery identity.
-    let required = terms.properties;
+    // The fixed minimum applies independently to each attributable account.
+    let properties = [terms.map(|t| t.properties), effective.map(|(_, p)| p)];
     let mut missing = false;
-    for (a, b) in [(required.user, observed.user), (required.group, observed.group)] {
-        for principal in [a, b] {
+    for p in properties.iter().flatten() {
+        for principal in [p.user, p.group] {
             match principal {
                 Some(Principal::FixedUnprivileged(_)) => {}
                 Some(_) => return Contradiction,
                 None => missing = true,
             }
         }
-        if a.is_some() && b.is_some() && a != b {
-            return Contradiction;
-        }
-    }
-    for p in [required, observed] {
         for safeguard in [
             p.dedicated,
             p.exclusive,
@@ -1109,6 +1104,13 @@ fn compare_startup(
                 Some(false) => return Contradiction,
                 None => missing = true,
             }
+        }
+    }
+
+    let [Some(required), Some(observed)] = properties else { return Incomparable };
+    for (a, b) in [(required.user, observed.user), (required.group, observed.group)] {
+        if a.is_some() && b.is_some() && a != b {
+            return Contradiction;
         }
     }
     if missing { Incomparable } else { SuppliedPropertiesMatch }
@@ -3819,6 +3821,140 @@ mod tests {
             conflict.created.as_mut().unwrap().1.creator = Some(id(72));
             assert_eq!(observe_copy(&mut a, b, origin(), &conflict, None), B::Contradiction);
             assert_quarantined_peak(&a);
+        }
+    }
+
+    fn check_startup_accounts(
+        terms: Option<RecoveryConstraint>,
+        start: Startup,
+        effective: Option<(Startup, RecoveryProperties)>,
+        expected: super::StartupComparison,
+    ) {
+        let mut a = activated_with(terms);
+        let direct = compare_startup(a.history(), terms, Some(start), effective);
+        assert_eq!(direct, expected, "{start:?} {effective:?}");
+
+        // Keep delivery and send in agreement with the original. Neither
+        // should supply the contradiction under test.
+        let h = launcher();
+        let mut e = retained_by(h.holder);
+        e.delivery.as_mut().unwrap().0.startup = start;
+        e.sent.as_mut().unwrap().act.startup = start;
+        let fact = Fact::Originals(&e, Some((h.copy, h.at)));
+        let result = a.observe_bootstrap(binding(), Some((origin(), fact)), Some(start), effective);
+        let expected = match expected {
+            SuppliedPropertiesMatch => B::SuppliedFactsMatch,
+            Contradiction => B::Contradiction,
+            Incomparable => B::Incomparable,
+        };
+        assert_eq!(result, expected, "{start:?} {effective:?}");
+        assert_eq!(a.history().response(), StopUncertain);
+        assert_eq!(a.history().assessment(), ExactCommitment);
+        outstanding(&a);
+        a.settlement(final_account());
+        outstanding(&a);
+        cleared(&mut a);
+        a.settlement(final_account());
+        reduced(&a);
+    }
+
+    #[test]
+    fn original_discrepancies_survive_absent_or_unrelated_effective_evidence() {
+        let s = startup();
+        let t = constraint();
+        let x = id(72);
+        let image = RecoveryConstraint { image: x, ..t };
+        let mut foreign = s;
+        foreign.source.original = x;
+        let unsafe_terms = RecoveryProperties { dedicated: Some(false), ..properties() };
+        assert_eq!(s.image, id(49));
+        check_startup_accounts(Some(t), s, Some((s, properties())), SuppliedPropertiesMatch);
+        for seen in [None, Some((foreign, unsafe_terms))] {
+            check_startup_accounts(Some(t), s, seen, Incomparable);
+            check_startup_accounts(Some(image), s, seen, Contradiction);
+            for start in [Startup { manager: x, ..s }, Startup { boot: x, ..s }] {
+                check_startup_accounts(Some(t), start, seen, Contradiction);
+                check_startup_accounts(None, start, seen, Contradiction);
+            }
+            let unsafe_request = RecoveryConstraint { properties: unsafe_terms, ..t };
+            check_startup_accounts(Some(unsafe_request), s, seen, Contradiction);
+        }
+    }
+
+    #[test]
+    fn observed_breaches_survive_missing_or_filtered_activation_terms() {
+        let s = startup();
+        let p = properties();
+        let mut stale = constraint();
+        stale.offer.activation_constraint = id(72);
+        stale.image = id(72);
+        stale.properties.group = Some(Principal::Privileged);
+        let mut foreign = s;
+        foreign.source.original = id(72);
+        let principals = |value| [
+            RecoveryProperties { user: value, ..p },
+            RecoveryProperties { group: value, ..p },
+        ];
+        let mixed = RecoveryProperties {
+            user: None,
+            group: Some(Principal::FixedUnprivileged(id(72))),
+            ..p
+        };
+        check_startup_accounts(Some(constraint()), s, Some((s, mixed)), Contradiction);
+        for terms in [None, Some(stale)] {
+            let check = |observed, expected| {
+                check_startup_accounts(terms, s, Some((s, observed)), expected);
+            };
+            check(p, Incomparable);
+            check(mixed, Incomparable);
+            for other in principals(Some(Principal::FixedUnprivileged(id(72)))) {
+                check(other, Incomparable);
+            }
+            for bad in safeguards(Some(false)).iter().copied()
+                .chain(principals(Some(Principal::Dynamic)))
+                .chain(principals(Some(Principal::Privileged)))
+            {
+                check(bad, Contradiction);
+                check_startup_accounts(terms, s, Some((foreign, bad)), Incomparable);
+            }
+            check(RecoveryProperties { user: None, ..p }, Incomparable);
+            check(RecoveryProperties { user: None, exclusive: Some(false), ..p }, Contradiction);
+            let changed = Startup { main: id(72), ..s };
+            check_startup_accounts(terms, s, Some((changed, p)), Contradiction);
+        }
+    }
+
+    #[test]
+    fn startup_breaches_require_the_original_effect_and_independent_job() {
+        let s = startup();
+        let e = bootstrap();
+        let bad = RecoveryProperties { exclusive: Some(false), ..properties() };
+        for terms in [None, Some(RecoveryConstraint { image: id(72), ..constraint() })] {
+            let check = |a: &mut Account, start: Option<Startup>| {
+                let seen = Some((start.unwrap_or(s), bad));
+                assert_eq!(compare_startup(a.history(), terms, start, seen), Incomparable);
+                let fact = Fact::Originals(&e, None);
+                let result = a.observe_bootstrap(binding(), Some((origin(), fact)), start, seen);
+                assert_eq!(result, B::Incomparable);
+            };
+            let mut a = activated_with(terms);
+            check(&mut a, None);
+            let effect = Act { disposition: id(72), ..consequence() };
+            for source in [
+                StartupSource { job: id(72), ..s.source },
+                StartupSource { effect, ..s.source },
+            ] {
+                check(&mut a, Some(Startup { source, ..s }));
+            }
+
+            let mut a = committed_with(grant(), terms);
+            a.local(Event::Reply(agreeing(accepted())));
+            check(&mut a, Some(s));
+            a.independent(Effect(consequence(), None));
+            check(&mut a, Some(s));
+            a.independent(Effect(consequence(), Some(id(8))));
+            check(&mut a, Some(s));
+            assert_eq!(a.history().response(), ReportJobAcceptance);
         }
     }
 }
