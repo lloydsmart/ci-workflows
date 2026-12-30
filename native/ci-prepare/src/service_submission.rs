@@ -708,6 +708,9 @@ mod reservation {
     pub(super) struct Account {
         grant: Grant,
         cover: Cover,
+        // Independent meaning of the original offer, fixed before any
+        // commitment. Supply None for missing or dependent terms.
+        constraint: Option<RecoveryConstraint>,
         record: Record,
         supported: bool,
         ever_reduced: bool, // Survives loss of current custody evidence.
@@ -718,9 +721,10 @@ mod reservation {
     impl Account {
         // The competing demand is always charged. A claim on this very
         // protection grant cannot fund it a second time, even with slack.
-        // None asserts no competing claim, not missing evidence.
+        // Use None for competing_claim only when no competing claim exists.
         pub(super) fn bind(
             grant: Grant,
+            constraint: Option<RecoveryConstraint>,
             basis: RequestBasis,
             proposed: Option<Proposal>,
             protection: Protection,
@@ -756,10 +760,12 @@ mod reservation {
                     }
                 }
             };
+            let record = Record::bind(basis, Some(p), proposed);
             Self {
                 grant,
                 cover,
-                record: Record::bind(basis, Some(p), proposed),
+                constraint: constraint.filter(|t| record.bound_recovery(t.offer)),
+                record,
                 supported: false,
                 ever_reduced: false,
                 disputed: false,
@@ -862,7 +868,6 @@ mod reservation {
             &mut self,
             earlier: RecoveryBinding,
             observation: Option<(Origin, Fact<'_>)>,
-            constraint: Option<RecoveryConstraint>,
             original: Option<Startup>,
             effective: Option<(Startup, RecoveryProperties)>,
         ) -> BootstrapComparison {
@@ -870,7 +875,7 @@ mod reservation {
             else {
                 return BootstrapComparison::Incomparable;
             };
-            compare_bootstrap(&self.record, constraint, original, effective, binding, evidence)
+            compare_bootstrap(&self.record, self.constraint, original, effective, binding, evidence)
         }
 
         fn account_bootstrap<'a>(
@@ -2171,11 +2176,19 @@ mod tests {
     }
 
     fn account(g: Grant) -> Account {
-        Account::bind(g, BoundRequest, Some(g.proposal), Protection::Earlier(g), None)
+        account_with(g, Some(constraint()))
+    }
+
+    fn account_with(g: Grant, terms: Option<RecoveryConstraint>) -> Account {
+        Account::bind(g, terms, BoundRequest, Some(g.proposal), Protection::Earlier(g), None)
     }
 
     fn committed(g: Grant) -> Account {
-        let mut a = account(g);
+        committed_with(g, Some(constraint()))
+    }
+
+    fn committed_with(g: Grant, terms: Option<RecoveryConstraint>) -> Account {
+        let mut a = account_with(g, terms);
         a.local(Event::SendEntered(send()));
         a.independent(Actionable(transfer()));
         a
@@ -2239,7 +2252,7 @@ mod tests {
         let mut stale = g;
         stale.proposal.offer.request.generation = x;
         let check = |protection, proposed, expected| {
-            let mut a = Account::bind(g, BoundRequest, proposed, protection, None);
+            let mut a = Account::bind(g, None, BoundRequest, proposed, protection, None);
             a.local(Event::SendEntered(send()));
             a.independent(Actionable(transfer()));
             a.settlement(proof(g));
@@ -2267,7 +2280,9 @@ mod tests {
     fn spare_backing_cannot_duplicate_the_original_grant() {
         let mut g = grant();
         g.load.backing = [90, 99];
-        let a = Account::bind(g, BoundRequest, Some(proposal()), Protection::Earlier(g), Some(id(15)));
+        let a = Account::bind(
+            g, None, BoundRequest, Some(proposal()), Protection::Earlier(g), Some(id(15)),
+        );
         assert_eq!(a.cover(), &Cover::Duplicate);
         assert!(a.quarantined());
         assert_eq!(a.retained(), Some([28, 36]));
@@ -2903,7 +2918,11 @@ mod tests {
     }
 
     fn activated() -> Account {
-        let mut a = committed(grant());
+        activated_with(Some(constraint()))
+    }
+
+    fn activated_with(terms: Option<RecoveryConstraint>) -> Account {
+        let mut a = committed_with(grant(), terms);
         a.independent(Effect(consequence(), Some(id(8))));
         a
     }
@@ -3575,7 +3594,7 @@ mod tests {
         let h = launcher();
         let fact = Fact::Originals(e, Some((h.copy, h.at)));
         a.observe_bootstrap(
-            earlier, Some((o, fact)), Some(constraint()), original, Some((startup(), properties())),
+            earlier, Some((o, fact)), original, Some((startup(), properties())),
         )
     }
 
@@ -3624,7 +3643,7 @@ mod tests {
         ] {
             let replacement = RecoveryBinding { designated: actual, ..b };
             let mut control = activated();
-            assert_eq!(control.observe_bootstrap(b, None, None, None, None), B::Incomparable);
+            assert_eq!(control.observe_bootstrap(b, None, None, None), B::Incomparable);
             assert_eq!(
                 observe_copy(&mut control, replacement, origin(), &matching, start),
                 B::SuppliedFactsMatch,
@@ -3634,7 +3653,7 @@ mod tests {
             let e = BootstrapEvidence { retained: matching.retained, ..creation(actual) };
             assert_eq!(compare(replacement, e), B::SuppliedFactsMatch);
             let mut a = activated();
-            assert_eq!(a.observe_bootstrap(b, None, None, None, None), B::Incomparable);
+            assert_eq!(a.observe_bootstrap(b, None, None, None), B::Incomparable);
             assert_eq!(observe_copy(&mut a, replacement, origin(), &e, start), B::Contradiction);
             outstanding(&a);
             cleared(&mut a);
@@ -3709,6 +3728,96 @@ mod tests {
             assert_eq!(result, B::Contradiction);
             assert_quarantined_peak(&a);
             a.settlement(final_account());
+            assert_quarantined_peak(&a);
+        }
+    }
+
+    #[test]
+    fn identical_evidence_cannot_replace_the_required_image_user_or_group() {
+        let t = constraint();
+        let p = t.properties;
+        let other = Some(Principal::FixedUnprivileged(id(72)));
+        let e = retained_by(launcher().holder);
+        let check = |a: &mut Account| observe_copy(a, binding(), origin(), &e, Some(startup()));
+        assert_eq!(startup().image, id(49));
+        for required in [
+            RecoveryConstraint { image: id(72), ..t },
+            RecoveryConstraint { properties: RecoveryProperties { user: other, ..p }, ..t },
+            RecoveryConstraint { properties: RecoveryProperties { group: other, ..p }, ..t },
+        ] {
+            let mut a = activated_with(Some(required));
+            assert_eq!(check(&mut a), B::Contradiction);
+            // Only a different account can bind the matching terms for the same offer.
+            let mut control = activated_with(Some(t));
+            assert_eq!(check(&mut control), B::SuppliedFactsMatch);
+            assert_eq!(check(&mut a), B::Contradiction);
+            outstanding(&a);
+            outstanding(&control);
+        }
+    }
+
+    #[test]
+    fn complete_observations_cannot_repair_missing_or_unsafe_safeguards() {
+        let e = retained_by(launcher().holder);
+        for (value, expected) in [(None, B::Incomparable), (Some(false), B::Contradiction)] {
+            for properties in safeguards(value) {
+                let terms = RecoveryConstraint { properties, ..constraint() };
+                let mut a = activated_with(Some(terms));
+                for _ in 0..2 {
+                    let result = observe_copy(&mut a, binding(), origin(), &e, Some(startup()));
+                    assert_eq!(result, expected, "{properties:?}");
+                }
+                outstanding(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn a_later_observation_can_fill_only_an_observation_gap() {
+        let mut stale = constraint();
+        stale.offer.request.generation = id(72);
+        let mut other = constraint();
+        other.offer.activation_constraint = id(72);
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let mut wrong = e;
+        wrong.sent.as_mut().unwrap().sender = Some(h.holder);
+        let mut foreign = origin();
+        foreign.exchange.offer = stale.offer;
+        let b = binding();
+        let start = Some(startup());
+        for (terms, expected) in [
+            (None, B::Incomparable),
+            (Some(stale), B::Incomparable),
+            (Some(other), B::Incomparable),
+            (Some(constraint()), B::SuppliedFactsMatch),
+        ] {
+            let mut a = activated_with(terms);
+            let reply = agreeing(accepted());
+            a.local(Event::Reply(reply));
+            assert_eq!(a.history().response(), ReportJobAcceptance);
+            assert_eq!(observe_copy(&mut a, b, foreign, &wrong, start), B::Incomparable);
+            let fact = Fact::Originals(&e, Some((h.copy, h.at)));
+            let gap = a.observe_bootstrap(b, Some((origin(), fact)), start, None);
+            assert_eq!(gap, B::Incomparable);
+            for _ in 0..2 {
+                assert_eq!(observe_copy(&mut a, b, origin(), &e, start), expected);
+            }
+            outstanding(&a);
+
+            let s = Settlement { reply: Some(reply), ..final_account() };
+            note(&mut a, Fact::Disposed(h, 57));
+            a.settlement(s);
+            outstanding(&a);
+            note(&mut a, Fact::Extinct(h, 58));
+            a.settlement(s);
+            reduced(&a);
+
+            assert_eq!(observe_copy(&mut a, b, origin(), &wrong, start), B::Contradiction);
+            reduced(&a);
+            let mut conflict = e;
+            conflict.created.as_mut().unwrap().1.creator = Some(id(72));
+            assert_eq!(observe_copy(&mut a, b, origin(), &conflict, None), B::Contradiction);
             assert_quarantined_peak(&a);
         }
     }
