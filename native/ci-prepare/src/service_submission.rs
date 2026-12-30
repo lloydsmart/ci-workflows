@@ -613,7 +613,7 @@ mod reservation {
 
     use super::{BootstrapEvidence, Endpoint, RecoveryBinding, RecoveryExchange};
     use super::{BootstrapComparison, compare_bootstrap};
-    use super::{RecoveryConstraint, RecoveryProperties, Startup};
+    use super::{RecoveryConstraint, RecoveryProperties, Startup, StartupSource};
 
     // Independently attribute every observation, including adverse ones.
     // None at input denotes missing, dependent or incomparable evidence.
@@ -712,6 +712,10 @@ mod reservation {
         // commitment. Supply None for missing or dependent terms.
         constraint: Option<RecoveryConstraint>,
         record: Record,
+        // The record holds the selected source's effect and job.
+        startup_original: Option<Id>,
+        first_startup: Option<Startup>,
+        startup_conflict: bool,
         supported: bool,
         ever_reduced: bool, // Survives loss of current custody evidence.
         disputed: bool,
@@ -766,6 +770,9 @@ mod reservation {
                 cover,
                 constraint: constraint.filter(|t| record.bound_recovery(t.offer)),
                 record,
+                startup_original: None,
+                first_startup: None,
+                startup_conflict: false,
                 supported: false,
                 ever_reduced: false,
                 disputed: false,
@@ -861,6 +868,22 @@ mod reservation {
             let _ = self.account_bootstrap(earlier, observation, target);
         }
 
+        fn has_startup_basis(&self, source: StartupSource) -> bool {
+            let e = self.record.exposure();
+            self.record.assessment() == Assessment::ExactCommitment
+                && e.effect == Some(source.effect)
+                && e.first_job == Some(source.job)
+                && source.effect.offer == Some(self.grant.proposal.offer)
+        }
+
+        // Supply the independent original once the effect and job are known.
+        // Omit this step if the reference depends on the evidence under review.
+        pub(super) fn select_startup(&mut self, source: StartupSource) {
+            if self.has_startup_basis(source) {
+                self.startup_original.get_or_insert(source.original);
+            }
+        }
+
         // Account once, even if startup or the response cannot be compared.
         // Only attributed originals support comparison. Its result has no
         // bearing on independent custody, disposal or surviving rights.
@@ -875,6 +898,17 @@ mod reservation {
             else {
                 return BootstrapComparison::Incomparable;
             };
+            // Keep the first attributable identity even across gaps elsewhere.
+            // Never fill a missing original. Creation is independently comparable.
+            let original = original.filter(|s| {
+                self.startup_original == Some(s.source.original) && self.has_startup_basis(s.source)
+            });
+            if let Some(start) = original {
+                self.startup_conflict |= *self.first_startup.get_or_insert(start) != start;
+                if self.startup_conflict {
+                    return BootstrapComparison::Contradiction;
+                }
+            }
             compare_bootstrap(&self.record, self.constraint, original, effective, binding, evidence)
         }
 
@@ -2919,6 +2953,10 @@ mod tests {
         Settlement { effect: Some(consequence()), job: Some(id(8)), at: 60, ..proof(grant()) }
     }
 
+    fn startup_target() -> StartupSource {
+        StartupSource { effect: consequence(), job: id(8), original: id(50) }
+    }
+
     fn activated() -> Account {
         activated_with(Some(constraint()))
     }
@@ -2926,6 +2964,7 @@ mod tests {
     fn activated_with(terms: Option<RecoveryConstraint>) -> Account {
         let mut a = committed_with(grant(), terms);
         a.independent(Effect(consequence(), Some(id(8))));
+        a.select_startup(startup_target());
         a
     }
 
@@ -3955,6 +3994,204 @@ mod tests {
             a.independent(Effect(consequence(), Some(id(8))));
             check(&mut a, Some(s));
             assert_eq!(a.history().response(), ReportJobAcceptance);
+        }
+    }
+
+    fn bootstrap_at(start: Startup) -> BootstrapEvidence {
+        let mut e = bootstrap();
+        let (act, holder) = e.delivery.as_mut().unwrap();
+        act.startup = start;
+        *holder = HandOff::HeldBy(start.main);
+        let sent = e.sent.as_mut().unwrap();
+        sent.act.startup = start;
+        sent.sender = Some(start.main);
+        e
+    }
+
+    fn observe_start(a: &mut Account, start: Startup) -> B {
+        let e = bootstrap_at(start);
+        let fact = Fact::Originals(&e, None);
+        let seen = Some((start, properties()));
+        a.observe_bootstrap(binding(), Some((origin(), fact)), Some(start), seen)
+    }
+
+    #[test]
+    fn coherent_bundles_cannot_change_the_same_original_startup() {
+        let s = startup();
+        let x = id(73);
+        for other in [
+            Startup { main: x, ..s },
+            Startup { executable: x, ..s },
+            Startup { service: x, ..s },
+            Startup { invocation: x, ..s },
+        ] {
+            for [first, next] in [[s, other], [other, s]] {
+                let mut a = activated();
+                assert_eq!(observe_start(&mut a, first), B::SuppliedFactsMatch);
+                assert_eq!(observe_start(&mut a, next), B::Contradiction);
+                let source = StartupSource { original: x, ..s.source };
+                let foreign = Startup { source, ..s };
+                assert_eq!(observe_start(&mut a, foreign), B::Incomparable);
+                a.select_startup(startup_target());
+                assert_eq!(observe_start(&mut a, first), B::Contradiction);
+                assert_eq!(observe_start(&mut a, next), B::Contradiction);
+                outstanding(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn startup_identity_survives_gaps_and_adverse_first_observations() {
+        let s = startup();
+        let x = id(73);
+        let e = BootstrapEvidence { delivery: None, sent: None, response: None, ..bootstrap() };
+        let gap = |a: &mut Account, start| {
+            let fact = Fact::Originals(&e, None);
+            a.observe_bootstrap(binding(), Some((origin(), fact)), start, None)
+        };
+        for (other, initial) in [
+            (Startup { manager: x, ..s }, B::Contradiction),
+            (Startup { boot: x, ..s }, B::Contradiction),
+            (Startup { image: x, ..s }, B::Contradiction),
+            (Startup { main: x, ..s }, B::Incomparable),
+        ] {
+            for (first, next, expected) in [(s, other, B::Incomparable), (other, s, initial)] {
+                let mut a = activated();
+                assert_eq!(gap(&mut a, Some(first)), expected);
+                assert_eq!(gap(&mut a, None), B::Incomparable);
+                assert_eq!(gap(&mut a, Some(next)), B::Contradiction);
+                assert_eq!(gap(&mut a, None), B::Incomparable);
+                assert_eq!(observe_start(&mut a, s), B::Contradiction);
+            }
+        }
+        let mut a = activated_with(None);
+        assert_eq!(gap(&mut a, Some(s)), B::Incomparable);
+        let changed = Startup { executable: x, ..s };
+        assert_eq!(gap(&mut a, Some(changed)), B::Contradiction);
+        assert_eq!(gap(&mut a, Some(s)), B::Contradiction);
+    }
+
+    #[test]
+    fn selection_requires_the_recorded_effect_and_job_before_comparison() {
+        let target = startup_target();
+        let s = startup();
+        let x = id(73);
+        let other = Startup { main: x, ..s };
+        let mut a = committed(grant());
+        a.local(Event::Reply(agreeing(accepted())));
+        a.select_startup(target);
+        a.independent(Effect(consequence(), Some(id(8))));
+        assert_eq!(observe_start(&mut a, other), B::Incomparable);
+        let effect = Act { disposition: x, ..consequence() };
+        for source in [StartupSource { job: x, ..target }, StartupSource { effect, ..target }] {
+            a.select_startup(source);
+            assert_eq!(observe_start(&mut a, s), B::Incomparable);
+        }
+        a.select_startup(target);
+        assert_eq!(observe_start(&mut a, s), B::SuppliedFactsMatch);
+        a.independent(Effect(consequence(), Some(id(8))));
+        assert_eq!(a.history().assessment(), Unsupported);
+        assert_eq!(observe_start(&mut a, other), B::Incomparable);
+        assert_eq!(a.history().response(), ReportJobAcceptance);
+
+        let mut missing = committed(grant());
+        missing.local(Event::Reply(agreeing(accepted())));
+        missing.independent(Effect(consequence(), None));
+        missing.select_startup(target);
+        assert_eq!(observe_start(&mut missing, s), B::Incomparable);
+        let wrong = creation(Connection { creator: Some(x), ..binding().designated });
+        assert_eq!(observe_copy(&mut missing, binding(), origin(), &wrong, None), B::Contradiction);
+    }
+
+    #[test]
+    fn foreign_sources_and_unrelated_origins_cannot_choose_or_dispute_the_startup() {
+        let s = startup();
+        let x = id(73);
+        let other = Startup { executable: x, ..s };
+        let target = startup_target();
+        let source = StartupSource { original: x, ..target };
+        let effect = Act { disposition: x, ..consequence() };
+        let foreign = Startup { source, ..other };
+        let o = origin();
+        let mut a = activated();
+        for _ in 0..2 {
+            for key in [
+                source,
+                StartupSource { job: x, ..target },
+                StartupSource { effect, ..target },
+            ] {
+                let start = Startup { source: key, ..other };
+                assert_eq!(observe_start(&mut a, start), B::Incomparable);
+            }
+            a.select_startup(source);
+            assert_eq!(observe_start(&mut a, foreign), B::Incomparable);
+            for unrelated in [
+                Origin { grant: Grant { generation: x, ..o.grant }, ..o },
+                Origin { exchange: RecoveryExchange { generation: x, ..o.exchange }, ..o },
+                Origin { endpoint: Endpoint { creation: x, ..o.endpoint }, ..o },
+            ] {
+                let result = observe_copy(&mut a, binding(), unrelated, &bootstrap(), Some(other));
+                assert_eq!(result, B::Incomparable);
+            }
+            assert_eq!(observe_start(&mut a, s), B::SuppliedFactsMatch);
+        }
+        let wrong = creation(Connection { creator: Some(x), ..binding().designated });
+        assert_eq!(observe_copy(&mut a, binding(), o, &wrong, Some(foreign)), B::Contradiction);
+        assert_eq!(observe_start(&mut a, s), B::SuppliedFactsMatch);
+    }
+
+    #[test]
+    fn only_original_identity_conflicts_persist_across_comparisons() {
+        let mut a = activated();
+        let s = startup();
+        let other = Startup { main: id(73), ..s };
+        let e = bootstrap_at(other);
+        let seen = Some((other, properties()));
+        let check = |a: &mut Account, start| {
+            let fact = Fact::Originals(&e, None);
+            a.observe_bootstrap(binding(), Some((origin(), fact)), start, seen)
+        };
+        for _ in 0..2 {
+            let absent = a.observe_bootstrap(binding(), None, Some(other), seen);
+            assert_eq!(absent, B::Incomparable);
+            assert_eq!(check(&mut a, None), B::Incomparable);
+            assert_eq!(check(&mut a, Some(s)), B::Contradiction);
+            assert_eq!(observe_start(&mut a, s), B::SuppliedFactsMatch);
+        }
+    }
+
+    #[test]
+    fn startup_conflict_is_independent_of_copy_settlement() {
+        let s = startup();
+        let changed = Startup { main: id(73), ..s };
+        let e = retained_by(launcher().holder);
+        for late in [false, true] {
+            let mut a = activated();
+            let first = observe_copy(&mut a, binding(), origin(), &e, Some(s));
+            assert_eq!(first, B::SuppliedFactsMatch);
+            if late {
+                cleared(&mut a);
+                a.settlement(final_account());
+                reduced(&a);
+            }
+            assert_eq!(observe_start(&mut a, changed), B::Contradiction);
+            if late {
+                reduced(&a);
+            } else {
+                a.settlement(final_account());
+                outstanding(&a);
+                cleared(&mut a);
+            }
+            a.settlement(final_account());
+            reduced(&a);
+            assert_eq!(observe_start(&mut a, s), B::Contradiction);
+            reduced(&a);
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert_eq!(a.history().response(), StopUncertain);
+            let extra = retained_by(id(74));
+            let result = observe_copy(&mut a, binding(), origin(), &extra, Some(s));
+            assert_eq!(result, B::Contradiction);
+            assert_quarantined_peak(&a);
         }
     }
 }
