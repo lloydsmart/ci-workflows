@@ -860,9 +860,23 @@ mod reservation {
             self.record.ingest(&event);
         }
 
+        // Even an uncredited claim covers every route. A strictly later
+        // effect disproves it. Overlap alone prevents a reduction.
+        fn reconcile_effect(&mut self) {
+            let Some(at) = self.copies.earliest_claim else { return };
+            let Some((start, end)) = self.record.exposure().effect.and_then(|e| e.when) else {
+                return;
+            };
+            if self.record.assessment() == Assessment::ExactCommitment {
+                self.disputed |= start > at;
+                self.supported &= end < at;
+            }
+        }
+
         pub(super) fn independent(&mut self, event: Independent) {
             self.extend();
             self.record.independent(event);
+            self.reconcile_effect();
         }
 
         pub(super) fn restart(&mut self) {
@@ -1077,6 +1091,7 @@ mod reservation {
             }
             self.disputed |= !consistent || c.claim_conflict();
             self.supported = !self.disputed && c.clear(s.at);
+            self.reconcile_effect();
             self.ever_reduced |= self.supported;
         }
     }
@@ -3378,6 +3393,139 @@ mod tests {
                 assert_quarantined_peak(&a);
             }
         }
+    }
+
+    fn claimed_without_reduction() -> Account {
+        let mut a = committed(grant());
+        a.bootstrap(binding(), None);
+        a.settlement(proof(grant()));
+        outstanding(&a);
+        a
+    }
+
+    fn settle_empty(a: &mut Account, s: Settlement) {
+        note(a, Fact::Originals(&bootstrap(), None));
+        note(a, Fact::Empty(s.at));
+        a.settlement(s);
+    }
+
+    #[test]
+    fn a_delayed_effect_disputes_even_an_uncredited_claim() {
+        let mut a = claimed_without_reduction();
+        a.independent(Effect(consequence(), Some(id(8))));
+        assert_quarantined_peak(&a);
+        assert_eq!(a.fresh(), Fresh::Quarantined);
+        settle_empty(&mut a, final_account());
+        assert_quarantined_peak(&a);
+        assert_eq!(a.history().assessment(), ExactCommitment);
+        assert_eq!(a.history().response(), StopUncertain);
+        a.select_startup(startup_target());
+        assert_eq!(observe_start(&mut a, startup()), B::SuppliedFactsMatch);
+        assert_quarantined_peak(&a);
+    }
+
+    #[test]
+    fn the_earliest_claim_controls_even_without_an_identified_job() {
+        let cases: [((u64, u64), fn(&Account)); 5] = [
+            ((44, 45), outstanding),
+            ((45, 45), outstanding),
+            ((45, 46), outstanding),
+            ((44, 46), outstanding),
+            ((46, 46), assert_quarantined_peak),
+        ];
+        for (when, check) in cases {
+            for claims in [[45, 55], [55, 45]] {
+                let mut a = committed(grant());
+                a.bootstrap(binding(), None);
+                for at in claims {
+                    a.settlement(Settlement { at, ..proof(grant()) });
+                    outstanding(&a);
+                }
+                let effect = Act { when: Some(when), ..consequence() };
+                a.independent(Effect(effect, None));
+                assert_eq!(a.history().assessment(), ExactCommitment);
+                check(&a);
+                for at in [60, 61] {
+                    let s = Settlement { effect: Some(effect), at, ..proof(grant()) };
+                    settle_empty(&mut a, s);
+                    check(&a);
+                }
+                a.local(Event::Reply(agreeing(accepted())));
+                assert_eq!(a.history().response(), ReportJobAcceptance);
+                check(&a);
+                a.independent(Effect(effect, None));
+                assert_eq!(a.history().assessment(), Unsupported);
+                assert_quarantined_peak(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn a_claim_after_the_effect_report_still_requires_strict_order() {
+        for when in [(44, 45), (45, 45), (45, 46), (44, 46), (50, 52)] {
+            let mut a = committed(grant());
+            a.bootstrap(binding(), None);
+            let effect = Act { when: Some(when), ..consequence() };
+            a.independent(Effect(effect, Some(id(8))));
+            outstanding(&a);
+            let s = Settlement { effect: Some(effect), ..final_account() };
+            a.settlement(Settlement { at: 45, ..s });
+            assert_quarantined_peak(&a);
+            settle_empty(&mut a, s);
+            assert_quarantined_peak(&a);
+            assert_eq!(a.history().assessment(), ExactCommitment);
+        }
+    }
+
+    #[test]
+    fn a_late_report_of_an_earlier_effect_still_needs_current_evidence() {
+        for when in [(40, 42), (44, 44)] {
+            let effect = Act { when: Some(when), ..consequence() };
+            let s = Settlement { effect: Some(effect), ..final_account() };
+            let mut a = claimed_without_reduction();
+            a.independent(Effect(effect, s.job));
+            outstanding(&a);
+            note(&mut a, Fact::Originals(&bootstrap(), None));
+            a.settlement(s);
+            outstanding(&a);
+            note(&mut a, Fact::Empty(60));
+            outstanding(&a);
+            a.settlement(s);
+            reduced(&a);
+
+            let mut b = committed(grant());
+            b.settlement(proof(grant()));
+            reduced(&b);
+            b.independent(Effect(effect, s.job));
+            assert_quarantined_peak(&b);
+            b.settlement(s);
+            assert_quarantined_peak(&b);
+        }
+    }
+
+    #[test]
+    fn invalid_effect_timing_remains_unsupported() {
+        for when in [None, Some((46, 44)), Some((23, 45))] {
+            let mut a = claimed_without_reduction();
+            let effect = Act { when, ..consequence() };
+            a.independent(Effect(effect, Some(id(8))));
+            assert_eq!(a.history().assessment(), Unsupported);
+            assert_quarantined_peak(&a);
+            settle_empty(&mut a, Settlement { effect: Some(effect), ..final_account() });
+            assert_quarantined_peak(&a);
+        }
+    }
+
+    #[test]
+    fn a_late_acceptance_alone_does_not_dispute_an_uncredited_claim() {
+        let mut a = claimed_without_reduction();
+        let reply = agreeing(accepted());
+        a.local(Event::Reply(reply));
+        assert_eq!(a.history().response(), ReportJobAcceptance);
+        assert_eq!(a.history().exposure().effect, None);
+        outstanding(&a);
+        settle_empty(&mut a, Settlement { reply: Some(reply), at: 60, ..proof(grant()) });
+        reduced(&a);
     }
 
     #[test]
