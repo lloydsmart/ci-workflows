@@ -746,6 +746,8 @@ mod reservation {
         startup_original: Option<Id>,
         first_startup: Option<Startup>,
         startup_conflict: bool,
+        first_response: Option<Id>,
+        response_conflict: bool,
         supported: bool,
         ever_reduced: bool, // Survives loss of current custody evidence.
         disputed: bool,
@@ -803,6 +805,8 @@ mod reservation {
                 startup_original: None,
                 first_startup: None,
                 startup_conflict: false,
+                first_response: None,
+                response_conflict: false,
                 supported: false,
                 ever_reduced: false,
                 disputed: false,
@@ -949,7 +953,19 @@ mod reservation {
             });
             if let Some(start) = original {
                 self.startup_conflict |= *self.first_startup.get_or_insert(start) != start;
-                if self.startup_conflict {
+
+                // This fixture has one physical class 2 response. Use the same
+                // attribution as compare_bootstrap even when other facts disagree.
+                let key = binding.exchange;
+                let sent = evidence.sent.filter(|s| {
+                    s.act.exchange == key && s.act.startup.source == start.source
+                        && evidence.response == Some((key, s.response))
+                });
+                if let Some(send) = sent {
+                    let id = send.response;
+                    self.response_conflict |= *self.first_response.get_or_insert(id) != id;
+                }
+                if self.startup_conflict || (sent.is_some() && self.response_conflict) {
                     return BootstrapComparison::Contradiction;
                 }
             }
@@ -4991,5 +5007,169 @@ mod tests {
             assert_eq!(result, B::Contradiction);
             assert_quarantined_peak(&a);
         }
+    }
+
+    fn other_response() -> BootstrapEvidence {
+        let mut e = bootstrap();
+        e.response = Some((binding().exchange, id(68)));
+        e.sent.as_mut().unwrap().response = id(68);
+        e
+    }
+
+    fn observe_response(a: &mut Account, e: &BootstrapEvidence) -> B {
+        observe_copy(a, binding(), origin(), e, Some(startup()))
+    }
+
+    #[test]
+    fn one_bootstrap_cannot_have_two_physical_responses() {
+        let e = bootstrap();
+        let other = other_response();
+        for [first, next] in [[e, other], [other, e]] {
+            assert_eq!(compare(binding(), first), B::SuppliedFactsMatch);
+            assert_eq!(compare(binding(), next), B::SuppliedFactsMatch);
+            for gap in [false, true] {
+                let mut a = activated();
+                assert_eq!(observe_response(&mut a, &first), B::SuppliedFactsMatch);
+                if gap {
+                    assert_eq!(observe_response(&mut a, &first), B::SuppliedFactsMatch);
+                    let absent = a.observe_bootstrap(binding(), None, None, None);
+                    assert_eq!(absent, B::Incomparable);
+                }
+                assert_eq!(observe_response(&mut a, &next), B::Contradiction);
+                assert_eq!(observe_response(&mut a, &next), B::Contradiction);
+                assert_eq!(a.observe_bootstrap(binding(), None, None, None), B::Incomparable);
+                assert_eq!(observe_response(&mut a, &first), B::Contradiction);
+                outstanding(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_attributed_pair_can_select_or_dispute_the_response() {
+        let o = origin();
+        let x = id(74);
+        let stale = RecoveryExchange { generation: x, ..o.exchange };
+        let start = Some(startup());
+        let mut foreign = startup();
+        foreign.source.original = x;
+        let e = other_response();
+        let mut wrong_exchange = e;
+        wrong_exchange.sent.as_mut().unwrap().act.exchange = stale;
+        let mut wrong_source = e;
+        wrong_source.sent.as_mut().unwrap().act.startup.source.job = x;
+        let response = Some((stale, id(68)));
+        let mut unrelated = e;
+        unrelated.sent.as_mut().unwrap().act.startup = foreign;
+        for (source, original, gap) in [
+            (o, start, BootstrapEvidence { sent: None, ..e }),
+            (o, start, BootstrapEvidence { response: None, ..e }),
+            (o, start, BootstrapEvidence { response: Some((o.exchange, x)), ..e }),
+            (o, start, BootstrapEvidence { response, ..e }),
+            (o, start, wrong_exchange),
+            (o, start, BootstrapEvidence { response, ..wrong_exchange }),
+            (o, start, wrong_source),
+            (o, start, unrelated),
+            (o, None, e),
+            (o, Some(foreign), unrelated),
+            (Origin { grant: Grant { generation: x, ..o.grant }, ..o }, start, e),
+            (Origin { exchange: stale, ..o }, start, e),
+            (Origin { endpoint: Endpoint { creation: x, ..o.endpoint }, ..o }, start, e),
+        ] {
+            let check = |a: &mut Account| observe_copy(a, binding(), source, &gap, original);
+            let mut a = activated();
+            assert_eq!(check(&mut a), B::Incomparable);
+            assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+            assert_eq!(check(&mut a), B::Incomparable);
+            assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+            assert_eq!(check(&mut a), B::Incomparable);
+            assert_eq!(observe_response(&mut a, &e), B::Contradiction);
+            assert_eq!(check(&mut a), B::Incomparable);
+            assert_eq!(observe_response(&mut a, &bootstrap()), B::Contradiction);
+        }
+    }
+
+    #[test]
+    fn attribution_does_not_require_a_favourable_comparison() {
+        let e = other_response();
+        let mut partial = BootstrapEvidence { delivery: None, created: None, ..e };
+        let sent = partial.sent.as_mut().unwrap();
+        sent.act.endpoint = None;
+        sent.sender = None;
+        sent.credentials_match_main = None;
+        let mut wrong = e;
+        wrong.sent.as_mut().unwrap().sender = Some(launcher().holder);
+        let mut adverse = e;
+        adverse.delivery.as_mut().unwrap().1 = HandOff::NotDelivered;
+        for (evidence, expected) in [
+            (partial, B::Incomparable),
+            (wrong, B::Contradiction),
+            (adverse, B::Contradiction),
+        ] {
+            let mut a = activated();
+            assert_eq!(observe_response(&mut a, &evidence), expected);
+            assert_eq!(observe_response(&mut a, &bootstrap()), B::Contradiction);
+            assert_eq!(observe_response(&mut a, &e), B::Contradiction);
+
+            let mut b = activated();
+            assert_eq!(observe_response(&mut b, &bootstrap()), B::SuppliedFactsMatch);
+            assert_eq!(observe_response(&mut b, &evidence), B::Contradiction);
+            assert_eq!(observe_response(&mut b, &bootstrap()), B::Contradiction);
+
+            let mut same = activated();
+            assert_eq!(observe_response(&mut same, &evidence), expected);
+            assert_eq!(observe_response(&mut same, &e), B::SuppliedFactsMatch);
+        }
+    }
+
+    #[test]
+    fn missing_activation_terms_do_not_hide_distinct_sends_or_independent_breaches() {
+        let mut a = activated_with(None);
+        let e = bootstrap();
+        assert_eq!(observe_response(&mut a, &e), B::Incomparable);
+        assert_eq!(observe_response(&mut a, &other_response()), B::Contradiction);
+        let gap = BootstrapEvidence { response: None, ..e };
+        assert_eq!(observe_response(&mut a, &gap), B::Incomparable);
+        let mut failed = gap;
+        failed.delivery.as_mut().unwrap().1 = HandOff::NotDelivered;
+        assert_eq!(observe_response(&mut a, &failed), B::Contradiction);
+        assert_eq!(observe_response(&mut a, &e), B::Contradiction);
+
+        // A separate startup conflict still applies without a response pair.
+        let changed = Startup { main: id(74), ..startup() };
+        assert_eq!(observe_start(&mut a, changed), B::Contradiction);
+        assert_eq!(observe_response(&mut a, &gap), B::Contradiction);
+
+        a.independent(Effect(consequence(), Some(id(8))));
+        assert_eq!(a.history().assessment(), Unsupported);
+        assert_eq!(observe_response(&mut a, &e), B::Incomparable);
+        let wrong = creation(Connection { creator: Some(id(74)), ..binding().designated });
+        assert_eq!(observe_response(&mut a, &wrong), B::Contradiction);
+        assert_quarantined_peak(&a);
+    }
+
+    #[test]
+    fn response_conflict_keeps_copy_accounting_independent() {
+        let mut a = activated();
+        let history = a.history().accounting_history();
+        let h = launcher();
+        let mut other = other_response();
+        other.retained = retained_by(h.holder).retained;
+        assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+        // Only the conflicting observation supplies the acquisition.
+        assert_eq!(observe_response(&mut a, &other), B::Contradiction);
+        note(&mut a, Fact::Disposed(h, 57));
+        a.settlement(final_account());
+        outstanding(&a);
+        note(&mut a, Fact::Extinct(h, 58));
+        a.settlement(final_account());
+        reduced(&a);
+        assert_eq!(observe_response(&mut a, &bootstrap()), B::Contradiction);
+        reduced(&a);
+        assert_eq!(a.history().accounting_history(), history);
+        assert_eq!(a.history().exposure().effect, Some(consequence()));
+        assert_eq!(a.history().assessment(), ExactCommitment);
+        assert_eq!(a.history().response(), StopUncertain);
+        assert_eq!(observe_response(&mut a, &retained_by(id(74))), B::Contradiction);
+        assert_quarantined_peak(&a);
     }
 }
