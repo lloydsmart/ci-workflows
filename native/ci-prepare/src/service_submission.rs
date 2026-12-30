@@ -640,12 +640,22 @@ mod reservation {
         Restored,
     }
 
+    #[derive(Clone, Copy)]
+    pub(super) enum Sighting {
+        Possession, // May be constrained.
+        LiveRight, // May be queued without possession.
+    }
+
     pub(super) enum Fact<'a> {
         // Actual creation and historical possession are separate observations.
         Originals(&'a BootstrapEvidence, Option<(Id, u64)>),
         // Independent complete population at settlement. No extra copy
         // ever held and no derived rights, including outstanding sends.
         Empty(u64),
+        // Independent exposure at one instant, even if reported before
+        // Originals. Supply the observation time on the acquisition clock,
+        // or None for definite exposure with missing or incomparable timing.
+        Sighted(Holding, Sighting, Option<u64>),
         // Supply these after identifying the holding. Each time records
         // when an independent observer had established the stated fact
         // for that copy on the acquisition and settlement time scale.
@@ -674,12 +684,16 @@ mod reservation {
         selected_empty: Option<u64>,
         disposed: Option<u64>,
         extinct: Option<u64>,
+        // Keep sightings separate from the acquisition required for custody.
+        sighted: Option<Holding>,
+        latest_possession: Option<u64>,
+        latest_right: Option<u64>,
         survivor: Option<(Id, Id)>,
         constrained: bool,
         exercise: Option<Survival>,
         claimed: bool,
         reduced_before_scope: bool,
-        unidentified: bool,
+        custody_gap: bool, // Missing acquisition or uncertain sighting order.
     }
 
     impl Copies {
@@ -692,7 +706,7 @@ mod reservation {
             if self.binding.is_none() {
                 return true; // Original request-only fixture.
             }
-            if !self.created || self.unidentified || self.survivor.is_some() {
+            if !self.created || self.custody_gap || self.survivor.is_some() {
                 return false;
             }
             if self.first.is_none() {
@@ -952,7 +966,7 @@ mod reservation {
                     }
                     if let Some(holder) = e.retained_for(b) {
                         let (first, _) = *c.first.get_or_insert((holder, acquisition));
-                        c.unidentified |= acquisition.is_none();
+                        c.custody_gap |= acquisition.is_none();
                         conflict |= first != holder || c.empty.is_some() || c.reduced_before_scope;
                         if let Some(known) = acquisition {
                             conflict |= *c.first_known.get_or_insert(known) != known;
@@ -967,6 +981,16 @@ mod reservation {
                         c.selected_empty = Some(at);
                     }
                     conflict = c.first.is_some();
+                }
+                Fact::Sighted(h, what, at) => {
+                    // Check the lower bound before taking a maximum.
+                    conflict = *c.sighted.get_or_insert(h) != h
+                        || matches!(at, Some(t) if t < h.at);
+                    c.custody_gap |= at.is_none();
+                    match what {
+                        Sighting::Possession => c.latest_possession = c.latest_possession.max(at),
+                        Sighting::LiveRight => c.latest_right = c.latest_right.max(at),
+                    }
                 }
                 Fact::Disposed(h, at) if c.holding() == Some(h) && h.at < at => {
                     c.disposed.get_or_insert(at);
@@ -985,6 +1009,23 @@ mod reservation {
                 }
                 _ => {}
             }
+            if let Some(h) = c.sighted {
+                conflict |= c.empty.is_some() || c.reduced_before_scope
+                    || matches!(c.first, Some((holder, _)) if holder != h.holder)
+                    || matches!(c.first_known, Some(known) if known != (h.copy, h.at))
+                    || matches!(c.survivor, Some(key) if key != (h.holder, h.copy));
+
+                // Each fixed end must follow the latest comparable sighting of its kind.
+                for (latest, end) in [
+                    (c.latest_possession, c.disposed),
+                    (c.latest_right, c.extinct),
+                ] {
+                    if let (Some(seen), Some(end)) = (latest, end) {
+                        conflict |= seen > end;
+                        c.custody_gap |= seen == end;
+                    }
+                }
+            }
             if let Some((holder, copy)) = c.survivor {
                 conflict |= c.claimed || c.empty.is_some()
                     || matches!(c.first, Some((h, _)) if h != holder)
@@ -992,7 +1033,7 @@ mod reservation {
                     || (c.constrained && c.disposed.is_some())
                     || (c.exercise.is_some() && c.extinct.is_some());
             }
-            self.supported &= !c.unidentified && c.survivor.is_none();
+            self.supported &= !c.custody_gap && c.survivor.is_none();
             if conflict {
                 self.dispute();
             }
@@ -3500,6 +3541,271 @@ mod tests {
         }
         possession(&mut a, Holding { copy: id(71), ..h });
         assert_quarantined_peak(&a);
+    }
+
+    use super::reservation::Sighting::{LiveRight, Possession};
+
+    #[test]
+    fn sightings_cannot_supply_or_repair_an_acquisition() {
+        let h = launcher();
+        for gap in [false, true] {
+            let mut a = activated();
+            note(&mut a, Fact::Originals(&bootstrap(), None));
+            if gap {
+                note(&mut a, Fact::Originals(&retained_by(h.holder), None));
+            }
+            note(&mut a, Fact::Sighted(h, Possession, Some(56)));
+            note(&mut a, Fact::Sighted(h, LiveRight, Some(56)));
+            cleared(&mut a);
+            a.settlement(final_account());
+            outstanding(&a);
+            possession(&mut a, h);
+            a.settlement(final_account());
+            outstanding(&a); // Neither termination was accepted before acquisition.
+            cleared(&mut a);
+            a.settlement(final_account());
+            if gap {
+                outstanding(&a);
+            } else {
+                reduced(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn each_exposure_can_outlast_the_other_termination() {
+        let h = launcher();
+        for (what, disposal, extinction) in [(Possession, 59, 57), (LiveRight, 57, 59)] {
+            let mut a = activated();
+            note(&mut a, Fact::Sighted(h, what, Some(58)));
+            possession(&mut a, h);
+            note(&mut a, Fact::Disposed(h, disposal));
+            note(&mut a, Fact::Extinct(h, extinction));
+            a.settlement(final_account());
+            reduced(&a);
+            for at in [h.at, 56, 58, 57, 58] {
+                note(&mut a, Fact::Sighted(h, what, Some(at)));
+                reduced(&a);
+            }
+            a.settlement(final_account());
+            reduced(&a);
+        }
+    }
+
+    #[test]
+    fn one_irreversible_claim_suffices_in_either_arrival_order() {
+        let h = launcher();
+        for (what, other) in [(Possession, LiveRight), (LiveRight, Possession)] {
+            let claim = |at| match what {
+                Possession => Fact::Disposed(h, at),
+                LiveRight => Fact::Extinct(h, at),
+            };
+            let mut a = activated();
+            for at in [Some(56), Some(58), None, Some(57), Some(56)] {
+                note(&mut a, Fact::Sighted(h, what, at));
+                outstanding(&a);
+            }
+            note(&mut a, Fact::Sighted(h, other, Some(59)));
+            possession(&mut a, h);
+            outstanding(&a);
+            note(&mut a, claim(57));
+            assert_quarantined_peak(&a);
+
+            let mut b = activated();
+            possession(&mut b, h);
+            note(&mut b, claim(57));
+            note(&mut b, claim(59));
+            outstanding(&b);
+            note(&mut b, Fact::Sighted(h, what, Some(58)));
+            assert_quarantined_peak(&b);
+        }
+    }
+
+    #[test]
+    fn late_discovery_disputes_disposal_or_extinction_without_changing_startup() {
+        let h = launcher();
+        let s = startup();
+        for what in [Possession, LiveRight] {
+            let mut a = activated();
+            assert_eq!(observe_start(&mut a, s), B::SuppliedFactsMatch);
+            possession(&mut a, h);
+            cleared(&mut a);
+            a.settlement(final_account());
+            note(&mut a, Fact::Sighted(h, what, Some(56)));
+            reduced(&a);
+            let other = Startup { main: id(75), ..s };
+            let fact = Fact::Sighted(h, what, Some(59));
+            let result = a.observe_bootstrap(binding(), Some((origin(), fact)), Some(other), None);
+            assert_eq!(result, B::Incomparable);
+            assert_quarantined_peak(&a);
+            a.bootstrap(binding(), None);
+            note(&mut a, Fact::Sighted(h, what, Some(56)));
+            note(&mut a, Fact::Disposed(h, 61));
+            note(&mut a, Fact::Extinct(h, 61));
+            a.settlement(Settlement { at: 62, ..final_account() });
+            assert_quarantined_peak(&a);
+            assert_eq!(observe_start(&mut a, s), B::SuppliedFactsMatch);
+            assert_eq!(a.history().assessment(), ExactCommitment);
+            assert_eq!(a.history().response(), StopUncertain);
+        }
+    }
+
+    #[test]
+    fn uncertain_order_keeps_the_peak_and_the_history_of_reduction() {
+        let h = launcher();
+        for (what, end) in [(Possession, 57), (LiveRight, 58)] {
+            for at in [None, Some(end)] {
+                for prior in [false, true] {
+                    let mut a = activated();
+                    if prior {
+                        possession(&mut a, h);
+                        cleared(&mut a);
+                        a.settlement(final_account());
+                        reduced(&a);
+                    }
+                    note(&mut a, Fact::Sighted(h, what, at));
+                    outstanding(&a);
+                    note(&mut a, Fact::Sighted(h, what, Some(56)));
+                    possession(&mut a, h);
+                    cleared(&mut a);
+                    a.settlement(final_account());
+                    outstanding(&a);
+                    note(&mut a, Fact::Disposed(h, 59));
+                    note(&mut a, Fact::Extinct(h, 59));
+                    a.settlement(final_account());
+                    outstanding(&a);
+                    a.local(Event::Reply(agreeing(accepted())));
+                    assert_eq!(a.history().response(), ReportJobAcceptance);
+                    assert_eq!(a.quarantined(), prior);
+                    assert_eq!(a.retained(), Some([28, 36]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_sighting_before_its_own_acquisition_is_impossible() {
+        let h = launcher();
+        for what in [Possession, LiveRight] {
+            let mut a = activated();
+            note(&mut a, Fact::Sighted(h, what, Some(56)));
+            outstanding(&a);
+            note(&mut a, Fact::Sighted(h, what, Some(54)));
+            assert_quarantined_peak(&a);
+            possession(&mut a, h);
+            cleared(&mut a);
+            a.settlement(final_account());
+            assert_quarantined_peak(&a);
+        }
+    }
+
+    #[test]
+    fn sightings_must_agree_with_each_other_and_every_known_acquisition_field() {
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let known = || Fact::Originals(&e, Some((h.copy, h.at)));
+        let right = || Fact::Sighted(h, LiveRight, Some(56));
+        for other in [
+            Holding { holder: id(75), ..h },
+            Holding { copy: id(75), ..h },
+            Holding { at: 54, ..h },
+        ] {
+            let seen = || Fact::Sighted(other, Possession, Some(56));
+            for [first, last] in [
+                [known(), seen()], [seen(), known()], [right(), seen()], [seen(), right()],
+            ] {
+                let mut a = activated();
+                note(&mut a, first);
+                outstanding(&a);
+                a.bootstrap(binding(), None);
+                note(&mut a, last);
+                assert_quarantined_peak(&a);
+            }
+            let mut a = activated();
+            note(&mut a, Fact::Originals(&e, None));
+            note(&mut a, known());
+            outstanding(&a);
+            note(&mut a, seen());
+            assert_quarantined_peak(&a);
+        }
+    }
+
+    #[test]
+    fn partial_custody_and_survivors_constrain_even_unordered_sightings() {
+        let h = launcher();
+        let e = retained_by(h.holder);
+        let gap = || Fact::Originals(&e, None);
+        let queued = || Fact::Survives(h.holder, h.copy, Survival::Queued);
+        let seen = |holding| Fact::Sighted(holding, Possession, None);
+        let holder = Holding { holder: id(75), ..h };
+        let copy = Holding { copy: id(75), ..h };
+        for [first, last] in [
+            [gap(), seen(holder)], [seen(holder), gap()],
+            [queued(), seen(copy)], [seen(copy), queued()],
+            [queued(), seen(holder)], [seen(holder), queued()],
+        ] {
+            let mut a = activated();
+            note(&mut a, first);
+            outstanding(&a);
+            note(&mut a, last);
+            assert_quarantined_peak(&a);
+        }
+        let mut a = activated();
+        note(&mut a, seen(h));
+        note(&mut a, queued());
+        outstanding(&a);
+        a.settlement(final_account());
+        assert_quarantined_peak(&a);
+    }
+
+    #[test]
+    fn historical_exposure_disputes_empty_and_previously_unscoped_reductions() {
+        for what in [Possession, LiveRight] {
+            let seen = || Fact::Sighted(launcher(), what, Some(56));
+            let mut a = activated();
+            note(&mut a, seen());
+            outstanding(&a);
+            note(&mut a, Fact::Empty(60));
+            assert_quarantined_peak(&a);
+
+            for scoped in [false, true] {
+                let mut a = activated();
+                if scoped {
+                    note(&mut a, Fact::Originals(&bootstrap(), None));
+                    note(&mut a, Fact::Empty(60));
+                }
+                a.settlement(final_account());
+                reduced(&a);
+                a.bootstrap(binding(), None);
+                note(&mut a, seen());
+                assert_quarantined_peak(&a);
+            }
+        }
+    }
+
+    #[test]
+    fn foreign_sightings_neither_select_a_holding_nor_dispute_a_reduction() {
+        let h = launcher();
+        let o = origin();
+        let x = id(75);
+        for other in [
+            Origin { grant: Grant { generation: x, ..o.grant }, ..o },
+            Origin { exchange: RecoveryExchange { generation: x, ..o.exchange }, ..o },
+            Origin { endpoint: Endpoint { creation: x, ..o.endpoint }, ..o },
+        ] {
+            let mut a = activated();
+            let wrong = Holding { copy: x, ..h };
+            let fact = Fact::Sighted(wrong, Possession, None);
+            a.bootstrap(binding(), Some((other, fact)));
+            possession(&mut a, h);
+            cleared(&mut a);
+            a.settlement(final_account());
+            reduced(&a);
+            let changed = RecoveryBinding { exchange: other.exchange, ..binding() };
+            let late = Fact::Sighted(h, LiveRight, Some(59));
+            a.bootstrap_for(changed, Some((other, late)), Some(60));
+            reduced(&a);
+        }
     }
 
     fn creation(actual: Connection) -> BootstrapEvidence {
