@@ -1538,6 +1538,169 @@ mod reservation {
             AncestorComparison { demand, quarantined: self.first.quarantined() }
         }
     }
+
+    // Independent designation before either commitment. The half-open
+    // interval covers the entire proposed coexistence of the two distinct
+    // reservations. Neither execution overlap nor a B submission is implied.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) struct JointScope {
+        pub original: Id,
+        pub positions: [Position; 2],
+        pub constraint: Id,
+        pub interval: (u64, u64),
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) struct JointReading {
+        pub original: Id,
+        pub scope: JointScope,
+        pub measure: Measure,
+        pub units: u64,
+    }
+
+    // Per reading, for the proposal only. No result establishes historical
+    // failure, adequate protection, progress or eligibility.
+    #[must_use]
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum JointComparison {
+        Incomparable,
+        Overflow,
+        Shortfall(u64),
+        NoShortfall(u64),
+    }
+
+    #[must_use]
+    pub(super) struct JointPair {
+        pair: AncestorPair,
+        earlier: Option<JointScope>,
+        first_shortfall: Option<(Id, u64)>,
+    }
+
+    impl AncestorPair {
+        // Supply None without independent earlier designation of one
+        // enclosing constraint over both complete route populations.
+        // Matching labels cannot establish separation or additivity.
+        pub(super) fn bind_joint(
+            earlier: Option<SeparateIncrements>,
+            observed: [Position; 2],
+            protection: [Protection; 2],
+            joint: Option<JointScope>,
+        ) -> Option<JointPair> {
+            let pair = Self::bind(earlier, observed, protection)?;
+            let [a, b] = observed.map(|p| p.scope);
+            let earlier = joint.filter(|s| {
+                s.positions == observed && s.interval.0 < s.interval.1
+                    && a.constraint != b.constraint && a.routes != b.routes
+            });
+            Some(JointPair { pair, earlier, first_shortfall: None })
+        }
+    }
+
+    impl JointPair {
+        // Some requires independent immutable originals establishing the
+        // effective hard total for this designation, the entire interval
+        // and both complete populations. Check against all separately
+        // preserved evidence, including past readings and omissions even
+        // beyond the retained slots. Supply None if this is not established.
+        // Findings are per reading and give no credit. A shortfall persists.
+        pub(super) fn observe_recovery(
+            &mut self,
+            reading: Option<JointReading>,
+        ) -> JointComparison {
+            use JointComparison::*;
+            let (Some(s), Some(r)) = (self.earlier, reading) else { return Incomparable };
+            if r.scope != s || !matches!(r.measure, Measure::HardTotal)
+                || s.original == s.constraint || [s.original, s.constraint].contains(&r.original)
+                || matches!(self.first_shortfall, Some((id, n)) if id == r.original && n != r.units)
+            {
+                return Incomparable;
+            }
+
+            // Request, response, obligation, constraint, observation, protection,
+            // backing and route originals share one reference space.
+            let h = self.pair.first.history();
+            let e = h.exposure();
+            let further = match e.further {
+                Some(Independent::Actionable(x) | Independent::Effect(x, _)) => Some(x),
+                _ => None,
+            };
+            let (_, sends, reply) = h.accounting_history();
+            let sent = match sends {
+                Sends::One(x) | Sends::Repeated(x) => [x.offered, x.observed],
+                Sends::Zero => [None; 2],
+            };
+            let replies = reply.map_or([None; 2], |x| [x.original, x.observed]);
+            let [a, b] = self.pair.originals.map(|p| p.scope);
+            for id in [s.constraint, s.original, r.original] {
+                let alias = |o: &super::Offer| {
+                    o.request.original == id || o.activation_constraint == id
+                };
+                if e.unresolved == Some(id)
+                    || self.pair.first.headroom_conflict().map(|x| x.0) == Some(id)
+                    || sent.iter().flatten().any(alias)
+                    || [e.submission, e.effect, further].iter().flatten()
+                        .any(|x| x.observation == id || x.offer.iter().any(alias))
+                    || replies.iter().flatten().any(|x| {
+                        x.request.original == id || x.response == id || x.obligations == Some(id)
+                    })
+                    || [a, b].iter().any(|p| {
+                        let q = p.grant.proposal;
+                        q.protection == Prior::Earlier(id) || alias(&q.offer)
+                            || p.backing.contains(&id) || p.constraint == id || p.routes == id
+                    })
+                {
+                    return Incomparable;
+                }
+            }
+
+            // These amounts are already in ordinary demand. Settlement
+            // leaves A's reservation intact and B is still unsent.
+            match a.grant.load.recovery.checked_add(b.grant.load.recovery) {
+                None => Overflow,
+                Some(n) if n > r.units => {
+                    self.first_shortfall.get_or_insert((r.original, r.units));
+                    Shortfall(n)
+                }
+                Some(n) => NoShortfall(n),
+            }
+        }
+
+        pub(super) fn first_shortfall(&self) -> Option<(Id, u64)> {
+            self.first_shortfall
+        }
+
+        pub(super) fn pair(&self) -> &AncestorPair {
+            &self.pair
+        }
+
+        pub(super) fn local(&mut self, event: Event) {
+            self.pair.local(event);
+        }
+
+        pub(super) fn independent(&mut self, event: Independent) {
+            self.pair.independent(event);
+        }
+
+        pub(super) fn settlement(&mut self, proof: Settlement) {
+            self.pair.settlement(proof);
+        }
+
+        pub(super) fn restart(&mut self) {
+            self.pair.restart();
+        }
+
+        pub(super) fn observe_headroom(
+            &mut self,
+            link: Option<LimitLink>,
+            reading: Option<Reading>,
+        ) {
+            self.pair.observe_headroom(link, reading);
+        }
+
+        pub(super) fn observe_queue(&mut self, original: Option<(QueuedRight, QueueFact)>) {
+            self.pair.observe_queue(original);
+        }
+    }
 }
 
 // Synthetic ci-recover startup only. Supply the earlier meaning of the
@@ -6717,6 +6880,301 @@ mod tests {
             pair.settlement(Settlement { at: 60, ..s });
             check_pair(&pair, p, 18, Within(36), true);
             hand_off_only(pair.evidence().0);
+        }
+    }
+
+    use super::reservation::{JointComparison as J, JointPair, JointReading, JointScope};
+
+    fn joint_scope(positions: [Position; 2]) -> JointScope {
+        JointScope { original: id(121), positions, constraint: id(122), interval: (10, 60) }
+    }
+
+    fn ceiling(scope: JointScope, units: u64) -> JointReading {
+        JointReading { original: id(123), scope, measure: Measure::HardTotal, units }
+    }
+
+    fn joint(p: [Position; 2], earlier: Option<JointScope>) -> JointPair {
+        let protection = p.map(|x| Protection::Earlier(x.scope.grant));
+        AncestorPair::bind_joint(Some(SeparateIncrements(p)), p, protection, earlier).unwrap()
+    }
+
+    #[test]
+    fn proposed_recovery_stays_separate_from_ordinary_demand() {
+        for (five, units, expected) in [
+            (false, 11, J::Shortfall(12)),
+            (false, 12, J::NoShortfall(12)),
+            (true, 11, J::NoShortfall(11)),
+        ] {
+            let make = || {
+                let mut p = positions(5, 99);
+                if five {
+                    let b = &mut p[1].scope.grant.load;
+                    b.recovery = 5;
+                    b.working = 4;
+                }
+                p
+            };
+            let p = make();
+            let mut j = joint(p, Some(joint_scope(make())));
+            let r = ceiling(joint_scope(make()), units);
+            let check = |j: &mut JointPair| {
+                assert_eq!(j.observe_recovery(Some(r)), expected);
+                assert_eq!(j.first_shortfall(), (!five && units == 11).then_some((r.original, 11)));
+                assert_eq!(j.pair().evidence().0.headroom_conflict(), None);
+            };
+            check(&mut j);
+            assert_eq!(j.pair().evidence().0.history().sends(), Sends::Zero);
+            j.local(Event::SendEntered(send()));
+            j.independent(Actionable(transfer()));
+            check(&mut j);
+            check_pair(j.pair(), p, 18, Within(36), false);
+            assert_eq!(j.pair().evidence().0.fresh(), Fresh::Outstanding);
+            j.settlement(proof(p[0].scope.grant));
+            check(&mut j);
+            check_pair(j.pair(), p, 6, Within(24), false);
+            assert_eq!(j.pair().evidence().0.fresh(), Fresh::NeedsIndependentAssessment);
+            hand_off_only(j.pair().evidence().0);
+            let q = QueuedRight { grant: p[0].scope.grant, ..queued_right() };
+            j.observe_queue(Some((q, QueueFact::Survives)));
+            check(&mut j);
+            check_pair(j.pair(), p, 18, Within(36), true);
+            j.restart();
+            check(&mut j);
+            assert_eq!(j.pair().evidence().0.history().assessment(), Unsupported);
+        }
+    }
+
+    #[test]
+    fn the_joint_total_needs_its_own_independent_originals() {
+        let p = positions(5, 99);
+        let s = joint_scope(p);
+        let r = ceiling(s, 11);
+        let reject = |earlier, reading| {
+            let mut j = joint(p, earlier);
+            j.local(Event::SendEntered(send()));
+            j.independent(Actionable(transfer()));
+            j.settlement(proof(p[0].scope.grant));
+            assert_eq!(j.observe_recovery(reading), J::Incomparable);
+            assert_eq!(j.first_shortfall(), None);
+            check_pair(j.pair(), p, 6, Within(24), false);
+        };
+        // None includes dependence, missing prior designation or partial coverage.
+        reject(None, Some(r));
+        reject(Some(s), None);
+        for measure in [
+            Measure::Configured, Measure::SingleRoute, Measure::Free, Measure::Occupied,
+        ] {
+            reject(Some(s), Some(JointReading { measure, ..r }));
+        }
+        for original in [
+            s.original, s.constraint, id(15), id(109), transfer().observation,
+            p[0].scope.constraint, p[1].scope.constraint, p[0].scope.backing[1],
+        ] {
+            reject(Some(s), Some(JointReading { original, ..r }));
+        }
+        for constraint in [id(91), id(103), id(88), id(13), s.original, r.original] {
+            let other = JointScope { constraint, ..s };
+            reject(Some(other), Some(ceiling(other, 11)));
+        }
+        for interval in [(10, 10), (60, 10)] {
+            let other = JointScope { interval, ..s };
+            reject(Some(other), Some(ceiling(other, 11)));
+        }
+        for other in [
+            JointScope { original: id(124), ..s },
+            JointScope { constraint: id(124), ..s },
+            JointScope { interval: (11, 60), ..s },
+            JointScope { interval: (10, 59), ..s },
+        ] {
+            reject(Some(s), Some(ceiling(other, 11)));
+            reject(Some(other), Some(r));
+        }
+    }
+
+    #[test]
+    fn retained_exposure_originals_cannot_supply_joint_evidence() {
+        let p = positions(5, 99);
+        let s = joint_scope(p);
+        let r = ceiling(s, 11);
+        let x = r.original;
+        let request = Request { original: x, ..request() };
+        let bad = Some(Offer { request, ..offer() });
+        let alt = Some(Offer { activation_constraint: x, ..offer() });
+        let act = Act { offer: bad, ..transfer() };
+        let changed = Effect(Act { offer: alt, ..consequence() }, None);
+        let check = |j: &mut JointPair| {
+            assert_eq!(j.observe_recovery(Some(r)), J::Incomparable);
+            assert_eq!(j.first_shortfall(), None);
+        };
+        let distinct = |j: &mut JointPair| {
+            let other = JointReading { original: id(124), ..r };
+            assert_eq!(j.observe_recovery(Some(other)), J::Shortfall(12));
+            assert_eq!(j.first_shortfall(), Some((other.original, 11)));
+        };
+        let mut j = joint(p, Some(s));
+        j.local(Event::SendEntered(send()));
+        j.independent(Actionable(act));
+        let before = j.pair().compare();
+        assert!(before.quarantined && before.demand == Within(36));
+        check(&mut j);
+        distinct(&mut j);
+        assert_eq!(j.pair().compare(), before);
+        assert_eq!(j.pair().evidence().0.history().exposure().submission, Some(act));
+
+        let a = accepted();
+        let b = Reply { request, ..a };
+        let reply = |x, y| Event::Reply(Evidence { original: Some(x), observed: Some(y) });
+        for event in [
+            Event::SendEntered(SendEvidence { offered: bad, ..send() }),
+            Event::SendEntered(SendEvidence { observed: alt, ..send() }),
+            reply(a, b), reply(b, a),
+            reply(a, Reply { response: x, ..a }),
+            reply(Reply { obligations: Some(x), ..a }, a),
+        ] {
+            let mut j = joint(p, Some(s));
+            j.local(event);
+            check(&mut j);
+            j.local(Event::SendEntered(send()));
+            check(&mut j);
+        }
+
+        let repeated = |observation| Actionable(Act { observation, ..transfer() });
+        let effect = Effect(Act { observation: r.original, ..consequence() }, None);
+        for (prior, event, quarantined) in [
+            (None, repeated(s.original), true),
+            (None, repeated(s.constraint), true),
+            (None, repeated(r.original), true),
+            (None, effect, false),
+            (None, changed, true),
+            (Some(Effect(consequence(), None)), changed, true),
+            (None, Actionable(act), true),
+            (Some(Effect(consequence(), None)), effect, true),
+            (None, Independent::Unresolved(r.original), true),
+        ] {
+            let mut j = joint(p, Some(s));
+            j.local(Event::SendEntered(send()));
+            j.independent(Actionable(transfer()));
+            if let Some(first) = prior {
+                j.independent(first);
+            }
+            j.independent(event);
+            check_pair(j.pair(), p, 18, Within(36), quarantined);
+            check(&mut j);
+            check_pair(j.pair(), p, 18, Within(36), quarantined);
+            if event == repeated(r.original) {
+                assert_eq!(j.pair().evidence().0.history().exposure().further, Some(event));
+                distinct(&mut j);
+                check_pair(j.pair(), p, 18, Within(36), true);
+            }
+        }
+    }
+
+    #[test]
+    fn both_ordered_positions_and_complete_routes_are_indispensable() {
+        let p = positions(5, 99);
+        let s = joint_scope(p);
+        let reject = |other| {
+            let t = joint_scope(other);
+            for (scope, reading) in [(s, t), (t, s), (t, t)] {
+                let mut j = joint(p, Some(scope));
+                assert_eq!(j.observe_recovery(Some(ceiling(reading, 11))), J::Incomparable);
+            }
+        };
+        reject([p[1], p[0]]);
+        reject([p[0]; 2]);
+        let mut revised = p;
+        revised[1].scope.grant.load.recovery = 5;
+        revised[1].scope.grant.load.working = 4;
+        reject(revised);
+        let x = id(124);
+        for i in 0..2 {
+            let a = p[i].scope;
+            let g = a.grant;
+            let mut other = p;
+            other[i].ancestor_generation = x;
+            reject(other);
+            for scope in [
+                RecoveryScope { grant: Grant { generation: x, ..g }, ..a },
+                RecoveryScope { grant: Grant { allocation: x, ..g }, ..a },
+                RecoveryScope { backing: [a.backing[0], x], ..a },
+                RecoveryScope { resource: x, ..a },
+                RecoveryScope { unit: x, ..a },
+                RecoveryScope { constraint: x, ..a },
+                RecoveryScope { routes: x, ..a },
+            ] {
+                let mut other = p;
+                other[i].scope = scope;
+                reject(other);
+            }
+        }
+        for routes in [false, true] {
+            let mut other = p;
+            if routes {
+                other[1].scope.routes = p[0].scope.routes;
+            } else {
+                other[1].scope.constraint = p[0].scope.constraint;
+            }
+            let t = joint_scope(other);
+            let mut j = joint(other, Some(t));
+            assert_eq!(j.observe_recovery(Some(ceiling(t, 11))), J::Incomparable);
+            assert_eq!(j.pair().compare().demand, Within(36));
+        }
+    }
+
+    #[test]
+    fn joint_overflow_is_checked_independently_of_general_overflow() {
+        let m = u64::MAX;
+        for (recovery, surviving, expected, reduced) in [
+            (6, m - 15, J::Shortfall(12), Within(m)),
+            (m - 6, 0, J::Shortfall(m), Overflow),
+            (m - 5, 0, J::Overflow, Overflow),
+        ] {
+            let mut p = positions(surviving, m);
+            let b = &mut p[1].scope.grant.load;
+            b.backing[0] = m;
+            b.partial = 0;
+            b.recovery = recovery;
+            let mut j = joint(p, Some(joint_scope(p)));
+            let r = ceiling(joint_scope(p), 11);
+            j.local(Event::SendEntered(send()));
+            j.independent(Actionable(transfer()));
+            assert_eq!(j.observe_recovery(Some(r)), expected);
+            check_pair(j.pair(), p, 18, Overflow, false);
+            j.settlement(proof(p[0].scope.grant));
+            assert_eq!(j.observe_recovery(Some(r)), expected);
+            check_pair(j.pair(), p, 6, reduced, false);
+        }
+    }
+
+    #[test]
+    fn later_readings_preserve_the_first_shortfall_and_individual_quarantine() {
+        let p = positions(5, 99);
+        let g = p[0].scope.grant;
+        let s = joint_scope(p);
+        let mut j = joint(p, Some(s));
+        j.local(Event::SendEntered(send()));
+        j.independent(Actionable(transfer()));
+        j.independent(OwnerLost(Some(24)));
+        j.settlement(proof(g));
+        assert_eq!(j.observe_recovery(Some(ceiling(s, 11))), J::Shortfall(12));
+        assert_eq!(j.observe_recovery(None), J::Incomparable);
+        check_pair(j.pair(), p, 6, Within(24), true);
+        j.observe_headroom(Some(limit_link(g)), Some(hard_total(g, 5)));
+        for original in [id(93), id(123)] {
+            let other = JointReading { original, ..ceiling(s, 12) };
+            assert_eq!(j.observe_recovery(Some(other)), J::Incomparable);
+        }
+        for (units, expected) in [
+            (12, J::NoShortfall(12)), (13, J::NoShortfall(12)), (0, J::Shortfall(12)),
+        ] {
+            let r = JointReading { original: id(130 + units), ..ceiling(s, units) };
+            assert_eq!(j.observe_recovery(Some(r)), expected);
+            assert_eq!(j.first_shortfall(), Some((id(123), 11)));
+            check_pair(j.pair(), p, 18, Within(36), true);
+            let a = j.pair().evidence().0;
+            assert_eq!(a.headroom_conflict(), Some((id(93), 5)));
+            assert_eq!(a.fresh(), Fresh::Quarantined);
+            hand_off_only(a);
         }
     }
 }
