@@ -1516,6 +1516,10 @@ mod reservation {
             self.first.observe_headroom(link, reading);
         }
 
+        pub(super) fn observe_queue(&mut self, original: Option<(QueuedRight, QueueFact)>) {
+            self.first.observe_queue(original);
+        }
+
         #[cfg(test)]
         pub(super) fn evidence(&self) -> (&Account, [Position; 2]) {
             (&self.first, self.originals)
@@ -6639,5 +6643,80 @@ mod tests {
         pair.settlement(proof(p[1].scope.grant));
         check_pair(&pair, p, 18, Overflow, true);
         hand_off_only(pair.evidence().0);
+    }
+
+    #[test]
+    fn the_first_queued_right_challenges_paired_settlement_in_either_order() {
+        let p = positions(5, 35);
+        let q = QueuedRight { grant: p[0].scope.grant, ..queued_right() };
+        let s = proof(q.grant);
+        let sighting = |when| Some((q, QueueFact::Sighted(when)));
+        let pending = (18, Exceeds(36), &Fresh::Outstanding);
+        let reduced = (6, Within(24), &Fresh::NeedsIndependentAssessment);
+        let disputed = (18, Exceeds(36), &Fresh::Quarantined);
+        let check = |pair: &AncestorPair, (retained, demand, fresh): (u64, Demand, &Fresh)| {
+            check_pair(pair, p, retained, demand, fresh == &Fresh::Quarantined);
+            let a = pair.evidence().0;
+            assert_eq!(&a.fresh(), fresh);
+            hand_off_only(a);
+        };
+
+        for claim_first in [false, true] {
+            for (original, expected) in [
+                (None, reduced),
+                (sighting(Some((44, 44))), reduced),
+                (sighting(Some((44, 45))), pending),
+                (sighting(Some((45, 45))), pending),
+                (sighting(Some((44, 46))), pending),
+                (sighting(None), pending),
+                (sighting(Some((46, 46))), disputed),
+                (Some((q, QueueFact::Survives)), disputed),
+            ] {
+                let mut pair = first_committed(SeparateIncrements(positions(5, 35)), p);
+                check(&pair, pending);
+                if claim_first {
+                    pair.settlement(s);
+                    check(&pair, reduced);
+                }
+                pair.observe_queue(original);
+                if !claim_first {
+                    check(&pair, pending);
+                    pair.settlement(s);
+                }
+                check(&pair, expected);
+                pair.observe_queue(sighting(Some((44, 44))));
+                check(&pair, expected);
+                pair.settlement(Settlement { at: 60, ..s });
+                check(&pair, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_exact_paired_right_disputes_the_charge_even_with_spare_backing() {
+        let p = positions(5, 99);
+        let q = QueuedRight { grant: p[0].scope.grant, ..queued_right() };
+        let s = proof(q.grant);
+        let mut pair = first_committed(SeparateIncrements(positions(5, 99)), p);
+        pair.settlement(s);
+        let later = || QueueFact::Sighted(Some((46, 46)));
+        let submission = Act { observation: id(120), ..q.submission };
+        for other in [
+            QueuedRight { grant: p[1].scope.grant, ..q },
+            queued_right(),
+            QueuedRight { fixed: id(120), ..q },
+            QueuedRight { submission, ..q },
+        ] {
+            pair.observe_queue(Some((other, later())));
+            check_pair(&pair, p, 6, Within(24), false);
+            hand_off_only(pair.evidence().0);
+        }
+        for _ in 0..2 {
+            pair.observe_queue(Some((q, later())));
+            check_pair(&pair, p, 18, Within(36), true);
+            pair.settlement(Settlement { at: 60, ..s });
+            check_pair(&pair, p, 18, Within(36), true);
+            hand_off_only(pair.evidence().0);
+        }
     }
 }
