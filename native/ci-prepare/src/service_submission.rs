@@ -835,6 +835,141 @@ mod reservation {
         reduced_before_scope: bool,
         custody_gap: bool, // Missing acquisition or uncertain exposure order.
         challenge: Option<Arc<Challenge>>,
+        check: ExitCheck,
+    }
+
+    // One physical class 2 send, independently identified at every event.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) struct MainResponse {
+        pub grant: Grant,
+        pub submission: Act,
+        pub startup: Startup,
+        pub exchange: RecoveryExchange,
+        pub endpoint: Endpoint,
+        pub physical: Id,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) enum CheckFact {
+        Sent, // Timing of this physical response. Cannot establish the send.
+        Exited(Id), // Original exit of this stable main.
+        Attempted(Id), // Original verification attempt, regardless of outcome.
+    }
+
+    #[derive(Default)]
+    struct ExitCheck {
+        main_sent: bool,
+        conflict: bool,
+        fixed: bool,
+        target: Option<(MainResponse, Id)>,
+        sent: Option<(u64, u64)>,
+        exit: Option<(Id, u64, u64)>,
+        attempt: Option<(u64, u64)>,
+        finding: Option<Id>,
+    }
+
+    impl Account {
+        // Fix once before any timing reports, independently of all three.
+        // Use the exact original attempt, never a reusable check number.
+        // None includes a missing or dependent designation.
+        pub(super) fn select_check(&mut self, earlier: Option<(MainResponse, Id)>) {
+            let c = &mut self.copies.check;
+            if !c.fixed {
+                c.fixed = true;
+                c.target = earlier;
+            }
+        }
+
+        // One immutable original per event. Supply None for missing, dependent
+        // or incomparable evidence. Bounds are inclusive effective times on
+        // the effect clock. Retain all originals independently of this summary.
+        pub(super) fn observe_check(
+            &mut self,
+            original: Option<(MainResponse, CheckFact, (u64, u64))>,
+        ) {
+            self.copies.check.fixed = true;
+            let (Some((target, check)), Some((r, fact, (a, b)))) =
+                (self.copies.check.target, original) else { return };
+            if r != target || a > b
+                || matches!(fact, CheckFact::Exited(id) if !self.distinct_originals(&r, id, check))
+            {
+                return;
+            }
+            let c = &mut self.copies.check;
+            match fact {
+                CheckFact::Sent => c.conflict |= *c.sent.get_or_insert((a, b)) != (a, b),
+                CheckFact::Exited(id) => {
+                    c.conflict |= *c.exit.get_or_insert((id, a, b)) != (id, a, b);
+                }
+                CheckFact::Attempted(id) if id == check => {
+                    c.conflict |= *c.attempt.get_or_insert((a, b)) != (a, b);
+                }
+                _ => return,
+            }
+            self.compare_exit();
+        }
+
+        // Check retained originals only in their shared evidence space.
+        // The supplier must still check every independently preserved original.
+        fn other_original(&self, id: Id) -> bool {
+            let p = self.grant.proposal;
+            let c = &self.copies;
+            let replies = self.record.accounting_history().2
+                .map_or([None; 2], |e| [e.original, e.observed]);
+            p.protection == Prior::Earlier(id) || p.offer.activation_constraint == id
+                || replies.iter().flatten().any(|r| r.response == id || r.obligations == Some(id))
+                || self.headroom_conflict().map(|x| x.0) == Some(id)
+                || matches!(self.headroom_scope, Some(s)
+                    if s.backing.contains(&id) || s.constraint == id || s.routes == id)
+                || c.first_known.map(|x| x.0) == Some(id)
+                || c.sighted.map(|h| h.copy) == Some(id)
+                || c.survivor.map(|x| x.1) == Some(id)
+                || matches!(&c.challenge, Some(k) if k.target.claim == id
+                    || k.target.launcher.copy == id || k.right.get() == Some(&id))
+        }
+
+        // Check the same originals on exit intake and again at completion.
+        // Distinct references alone cannot establish independence.
+        fn distinct_originals(&self, r: &MainResponse, exit: Id, check: Id) -> bool {
+            let Prior::Earlier(request) = r.exchange.request else { return false };
+            let source = r.startup.source;
+            let ids = [
+                r.exchange.offer.request.original, r.submission.observation,
+                source.effect.observation, source.original, r.endpoint.creation,
+                request, r.physical, exit, check,
+            ];
+            ids.iter().enumerate().all(|(i, id)| {
+                !ids[..i].contains(id) && !self.other_original(*id)
+            })
+        }
+
+        fn compare_exit(&mut self) {
+            let c = &self.copies.check;
+            let (Some((r, check)), Some((a, b)), Some((exit, x, y)), Some((t, _))) =
+                (c.target, c.sent, c.exit, c.attempt) else { return };
+            let s = r.startup;
+            let Some((_, end)) = s.source.effect.when else { return };
+            let Some(binding) = self.copies.binding else { return };
+            let manager_request = r.exchange.offer.request;
+            if !c.main_sent || c.conflict || self.startup_conflict || self.response_conflict
+                || self.grant != r.grant || self.record.exposure().submission != Some(r.submission)
+                || !self.has_startup_basis(s.source) || self.first_startup != Some(s)
+                || self.first_response != Some(r.physical) || binding.exchange != r.exchange
+                || binding.designated.endpoint != Some(r.endpoint)
+                || s.manager != manager_request.manager || s.boot != manager_request.boot
+                || !matches!(self.constraint, Some(t) if t.image == s.image)
+                || !(end < a && b < x && y < t)
+                || !self.distinct_originals(&r, exit, check)
+            {
+                return;
+            }
+            self.copies.check.finding.get_or_insert(exit);
+        }
+
+        // Historical adverse evidence only. No readiness or final-owner inference.
+        pub(super) fn exit_before_check(&self) -> Option<Id> {
+            self.copies.check.finding
+        }
     }
 
     impl Copies {
@@ -1263,6 +1398,24 @@ mod reservation {
                 if let Some(send) = sent {
                     let id = send.response;
                     self.response_conflict |= *self.first_response.get_or_insert(id) != id;
+                }
+                // Attribute startup identity even when the physical send is absent.
+                let c = &mut self.copies.check;
+                let actual = effective.map(|(s, _)| s);
+                let changed = |s: Startup| s.source == start.source && s != start;
+                c.conflict |= matches!(actual, Some(s) if changed(s))
+                    || matches!(evidence.delivery, Some((a, _))
+                        if a.exchange == key && changed(a.startup));
+
+                if let Some(send) = sent {
+                    // Never join two partial observations of the act.
+                    let endpoint = binding.designated.endpoint;
+                    c.conflict |= send.act.startup != start
+                        || (send.act.endpoint.is_some() && send.act.endpoint != endpoint)
+                        || matches!(send.sender, Some(p) if p != start.main);
+                    c.main_sent |= actual == Some(start) && send.act.startup == start
+                        && send.act.endpoint == endpoint && send.sender == Some(start.main);
+                    self.compare_exit();
                 }
                 if self.startup_conflict || (sent.is_some() && self.response_conflict) {
                     return BootstrapComparison::Contradiction;
@@ -7175,6 +7328,357 @@ mod tests {
             assert_eq!(a.headroom_conflict(), Some((id(93), 5)));
             assert_eq!(a.fresh(), Fresh::Quarantined);
             hand_off_only(a);
+        }
+    }
+
+    use super::reservation::{CheckFact, MainResponse};
+    use CheckFact::{Attempted, Exited, Sent};
+
+    fn main_response() -> MainResponse {
+        let o = origin();
+        MainResponse {
+            grant: o.grant,
+            submission: transfer(),
+            startup: startup(),
+            exchange: o.exchange,
+            endpoint: o.endpoint,
+            physical: id(67),
+        }
+    }
+
+    fn checking(attempt: Id) -> Account {
+        let mut a = activated();
+        a.select_check(Some((main_response(), attempt)));
+        a
+    }
+
+    fn times() -> [(MainResponse, CheckFact, (u64, u64)); 3] {
+        let r = main_response();
+        [(r, Sent, (54, 54)), (r, Exited(id(150)), (56, 57)), (r, Attempted(id(152)), (58, 59))]
+    }
+
+    #[test]
+    fn only_the_selected_attempt_counts() {
+        let [sent, exit, late] = times();
+        let early = (main_response(), Attempted(id(151)), (55, 55));
+        for (target, other, exact, foreign, adverse) in [
+            (151, 152, early, late, None),
+            (152, 151, late, early, Some(id(150))),
+        ] {
+            for first in [true, false] {
+                let mut a = checking(id(target));
+                assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+                a.select_check(Some((main_response(), id(other))));
+                a.observe_check(Some(sent));
+                a.observe_check(Some(exit));
+                if first {
+                    a.observe_check(Some(foreign));
+                }
+                assert_eq!(a.exit_before_check(), None);
+                a.observe_check(Some(exact));
+                assert_eq!(a.exit_before_check(), adverse);
+                a.observe_check(None);
+                a.observe_check(Some(foreign));
+                assert_eq!(a.exit_before_check(), adverse);
+            }
+        }
+    }
+
+    #[test]
+    fn late_send_evidence_in_every_report_order() {
+        let [s, e, t] = times();
+        for [x, y, z] in [[s, e, t], [s, t, e], [e, s, t], [e, t, s], [t, s, e], [t, e, s]] {
+            let mut a = checking(id(152));
+            for fact in [Some(x), None, Some(y), Some(x), Some(z)] {
+                a.observe_check(fact);
+            }
+            assert_eq!(a.exit_before_check(), None);
+            let partial = BootstrapEvidence { delivery: None, ..bootstrap() };
+            assert_eq!(observe_response(&mut a, &partial), B::Incomparable);
+            assert_eq!(a.exit_before_check(), Some(id(150)));
+            assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+            assert_eq!(a.exit_before_check(), Some(id(150)));
+        }
+    }
+
+    #[test]
+    fn require_strict_effective_order() {
+        for (i, bounds) in [
+            (0, (52, 54)), (0, (54, 53)), (0, (53, 56)), (0, (53, 57)),
+            (1, (53, 53)), (1, (54, 55)), (1, (57, 56)), (1, (57, 58)),
+            (1, (60, 61)), (2, (56, 59)), (2, (57, 58)), (2, (59, 58)),
+        ] {
+            let mut a = checking(id(152));
+            assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+            let mut reports = times().map(Some);
+            reports[i] = None;
+            for report in reports {
+                a.observe_check(report);
+            }
+            assert_eq!(a.exit_before_check(), None);
+            let (r, event, _) = times()[i];
+            a.observe_check(Some((r, event, bounds)));
+            assert_eq!(a.exit_before_check(), None);
+        }
+    }
+
+    #[test]
+    fn never_splice_partial_sends() {
+        let e = retained_by(launcher().holder);
+        let s = e.sent.unwrap();
+        let act = s.act;
+        let wrong = Startup { main: id(154), ..startup() };
+        let mut a = checking(id(152));
+        for report in times() {
+            a.observe_check(Some(report));
+        }
+        for sent in [
+            None,
+            Some(BootstrapSend { sender: None, ..s }),
+            Some(BootstrapSend { act: BootstrapAct { endpoint: None, ..act }, ..s }),
+            other_response().sent,
+        ] {
+            let _ = observe_response(&mut a, &BootstrapEvidence { sent, ..e });
+            assert_eq!(a.exit_before_check(), None);
+        }
+        assert_eq!(observe_response(&mut a, &e), B::SuppliedFactsMatch);
+        assert_eq!(a.exit_before_check(), Some(id(150)));
+
+        for send in [
+            BootstrapSend { sender: Some(launcher().holder), ..s },
+            BootstrapSend { act: BootstrapAct { startup: wrong, ..act }, ..s },
+        ] {
+            let mut a = checking(id(152));
+            let changed = BootstrapEvidence { sent: Some(send), ..e };
+            assert_eq!(observe_response(&mut a, &changed), B::Contradiction);
+            assert_eq!(observe_response(&mut a, &e), B::SuppliedFactsMatch);
+            for report in times() {
+                a.observe_check(Some(report));
+            }
+            assert_eq!(a.exit_before_check(), None);
+        }
+    }
+
+    #[test]
+    fn reject_substituted_response_evidence() {
+        let r = main_response();
+        let x = id(153);
+        let s = r.startup;
+        let source = StartupSource { original: x, ..s.source };
+        for other in [
+            MainResponse { grant: Grant { generation: x, ..r.grant }, ..r },
+            MainResponse { submission: Act { observation: x, ..r.submission }, ..r },
+            MainResponse { startup: Startup { source, ..s }, ..r },
+            MainResponse { startup: Startup { invocation: x, ..s }, ..r },
+            MainResponse { startup: Startup { main: x, ..s }, ..r },
+            MainResponse { endpoint: Endpoint { creation: x, ..r.endpoint }, ..r },
+            MainResponse { exchange: RecoveryExchange { generation: x, ..r.exchange }, ..r },
+            MainResponse { exchange: RecoveryExchange { exchange: x, ..r.exchange }, ..r },
+            MainResponse { physical: id(68), ..r },
+        ] {
+            for i in 0..=3 {
+                let mut a = activated();
+                let target = if i == 3 { other } else { r };
+                a.select_check(Some((target, id(152))));
+                assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+                for (j, (_, event, when)) in times().iter().copied().enumerate() {
+                    a.observe_check(Some((if i == j { other } else { target }, event, when)));
+                }
+                assert_eq!(a.exit_before_check(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn reject_gaps_aliases_and_changed_histories() {
+        let r = main_response();
+        for i in 0..7 {
+            let mut a = activated();
+            match i {
+                0 => a.select_check(None),
+                1 => a.observe_check(Some(times()[2])),
+                2 => a.select_check(Some((r, r.physical))),
+                _ => {}
+            }
+            a.select_check(Some((r, id(152))));
+            assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+            let mut reports = times();
+            match i {
+                2 => reports[2].1 = Attempted(r.physical),
+                3 => reports[1].1 = Exited(id(152)),
+                4 => a.independent(Effect(consequence(), Some(id(8)))),
+                5 => assert_eq!(observe_response(&mut a, &other_response()), B::Contradiction),
+                6 => a.restart(),
+                _ => {}
+            }
+            for report in reports {
+                a.observe_check(Some(report));
+            }
+            assert_eq!(a.exit_before_check(), None);
+        }
+    }
+
+    #[test]
+    fn no_required_original_can_double_as_the_manager_response() {
+        let [sent, exit, attempt] = times();
+        for n in [1, 28, 31, 50, 64, 59, 67, 150, 152] {
+            let reply = agreeing(Reply { response: id(n), ..accepted() });
+            for late in [false, true] {
+                let mut a = checking(id(152));
+                if !late {
+                    a.local(Event::Reply(reply));
+                }
+                assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+                a.observe_check(Some(sent));
+                a.observe_check(Some(exit));
+                if late {
+                    a.local(Event::Reply(reply));
+                }
+                a.observe_check(Some(attempt));
+                assert_eq!(a.history().assessment(), ExactCommitment);
+                assert_eq!(a.exit_before_check(), None);
+                if !late && n == 150 {
+                    // The known alias must not occupy the exit slot.
+                    a.observe_check(Some((main_response(), Exited(id(156)), (56, 57))));
+                    assert_eq!(a.exit_before_check(), Some(id(156)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recheck_originals_when_a_reply_arrives_after_the_exit_report() {
+        for (physical, exit, attempt, expected) in [
+            (67, 7, 152, None), (67, 9, 152, None), (7, 150, 152, None),
+            (67, 150, 7, None), (67, 150, 9, None), (67, 13, 152, None),
+            (67, 150, 15, None),
+            (67, 150, 152, Some(id(150))), (67, 8, 152, Some(id(8))), // Job number.
+        ] {
+            let r = MainResponse { physical: id(physical), ..main_response() };
+            let mut e = bootstrap();
+            e.response = Some((r.exchange, r.physical));
+            e.sent.as_mut().unwrap().response = r.physical;
+            for late in [false, true] {
+                let mut a = activated();
+                a.select_check(Some((r, id(attempt))));
+                let reply = agreeing(accepted());
+                if !late {
+                    a.local(Event::Reply(reply));
+                }
+                assert_eq!(observe_response(&mut a, &e), B::SuppliedFactsMatch);
+                a.observe_check(Some((r, Sent, (54, 54))));
+                a.observe_check(Some((r, Exited(id(exit)), (56, 57))));
+                if late {
+                    a.local(Event::Reply(reply));
+                }
+                a.observe_check(Some((r, Attempted(id(attempt)), (58, 59))));
+                assert_eq!(a.exit_before_check(), expected);
+                assert_eq!(a.history().response(), ReportJobAcceptance);
+                assert_eq!(a.history().assessment(), ExactCommitment);
+            }
+        }
+    }
+
+    #[test]
+    fn a_retained_reading_blocks_a_new_finding_without_erasing_an_old_one() {
+        let g = grant();
+        for late in [false, true] {
+            let mut a = designated_commitment(g);
+            a.independent(Effect(consequence(), Some(id(8))));
+            a.select_startup(startup_target());
+            a.select_check(Some((main_response(), id(152))));
+            assert_eq!(observe_response(&mut a, &bootstrap()), B::SuppliedFactsMatch);
+            let [sent, _, attempt] = times();
+            a.observe_check(Some(sent));
+            a.observe_check(Some((main_response(), Exited(id(93)), (56, 57))));
+            if late {
+                a.observe_check(Some(attempt));
+            }
+            a.observe_headroom(Some(limit_link(g)), Some(hard_total(g, 5)));
+            assert_eq!(a.headroom_conflict(), Some((id(93), 5)));
+            a.observe_check(Some(attempt));
+            assert_eq!(a.exit_before_check(), late.then_some(id(93)));
+        }
+    }
+
+    #[test]
+    fn same_source_identity_conflicts_survive_a_missing_send() {
+        let s = startup();
+        let changed = Startup { main: id(154), ..s };
+        let source = StartupSource { original: id(155), ..s.source };
+        let foreign = Startup { source, ..changed };
+        let held = HandOff::HeldBy(s.main);
+        let found = Some(id(150));
+        for (actual, delivery, handoff, expected, finding) in [
+            (changed, s, held, B::Contradiction, None),
+            (s, changed, held, B::Contradiction, None),
+            (foreign, s, held, B::Incomparable, found),
+            (s, foreign, held, B::Incomparable, found),
+            (s, s, HandOff::NotDelivered, B::Contradiction, found),
+        ] {
+            for sent in [None, bootstrap().sent] {
+                let mut e = BootstrapEvidence { sent, ..bootstrap() };
+                let (act, result) = e.delivery.as_mut().unwrap();
+                act.startup = delivery;
+                *result = handoff;
+                let observe = |a: &mut Account, effective| {
+                    let fact = Fact::Originals(&e, None);
+                    a.observe_bootstrap(
+                        binding(), Some((origin(), fact)), Some(s), Some((effective, properties())),
+                    )
+                };
+                for first in [false, true] {
+                    let mut a = checking(id(152));
+                    let matching = |a: &mut Account| {
+                        assert_eq!(observe_response(a, &bootstrap()), B::SuppliedFactsMatch);
+                    };
+                    if !first {
+                        matching(&mut a);
+                    }
+                    assert_eq!(observe(&mut a, actual), expected);
+                    if first {
+                        matching(&mut a);
+                    }
+                    for report in times() {
+                        a.observe_check(Some(report));
+                    }
+                    assert_eq!(a.exit_before_check(), finding);
+                    assert_eq!(observe(&mut a, changed), B::Contradiction);
+                    assert_eq!(a.exit_before_check(), finding);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn late_exit_preserves_settlement_and_owner_history() {
+        for loss in [None, Some(59)] {
+            let mut a = checking(id(152));
+            let original = retained_by(launcher().holder);
+            assert_eq!(observe_response(&mut a, &original), B::SuppliedFactsMatch);
+            let [sent, exit, attempt] = times();
+            a.observe_check(Some(attempt));
+            a.observe_check(Some(sent));
+            a.observe_check(None);
+            outstanding(&a);
+            if loss.is_some() {
+                a.independent(OwnerLost(loss));
+            }
+            cleared(&mut a);
+            a.settlement(final_account());
+            let history = a.history().accounting_history();
+            for report in [Some(exit), None, Some(attempt), Some(exit)] {
+                a.observe_check(report);
+                assert_eq!(a.exit_before_check(), Some(id(150)));
+                assert_eq!(observe_response(&mut a, &original), B::SuppliedFactsMatch);
+                assert_eq!(a.history().accounting_history(), history);
+                assert_eq!(a.history().assessment(), ExactCommitment);
+                assert_eq!(a.history().response(), StopUncertain);
+                assert_eq!(a.history().exposure().loss_bound, loss);
+                assert_eq!(a.history().exposure().owner_lost, loss.is_some());
+                assert_eq!(a.quarantined(), loss.is_some());
+                assert_eq!(a.retained(), Some([16, 24]));
+            }
         }
     }
 }
