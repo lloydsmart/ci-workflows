@@ -1411,6 +1411,129 @@ mod reservation {
             self.ever_reduced |= self.supported;
         }
     }
+
+    // The ancestor generation is independent of the grant generation.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) struct Position {
+        pub scope: RecoveryScope,
+        pub ancestor_generation: Id,
+    }
+
+    // Independently designate these ordered originals before either
+    // commitment, including both request bases and the common ancestor,
+    // generation and effective limit. Assume separately attributable
+    // additive increments that can coexist over the same interval,
+    // including two independent recovery charges. Supply None for gaps,
+    // dependence or possible double counting. IDs cannot prove these facts.
+    pub(super) struct SeparateIncrements(pub [Position; 2]);
+
+    #[must_use]
+    pub(super) struct AncestorPair {
+        originals: [Position; 2],
+        first: Account,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum Demand {
+        Within(u64),
+        Exceeds(u64),
+        Overflow,
+    }
+
+    #[must_use]
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) struct AncestorComparison {
+        pub demand: Demand,
+        pub quarantined: bool,
+    }
+
+    impl AncestorPair {
+        // Bind once, before any observations. No later choice of account,
+        // proposal, totals or clearance. Neither position can fund the other.
+        pub(super) fn bind(
+            earlier: Option<SeparateIncrements>,
+            observed: [Position; 2],
+            protection: [Protection; 2],
+        ) -> Option<Self> {
+            let SeparateIncrements(originals) = earlier?;
+            let [left, right] = originals;
+            let (a, b) = (left.scope, right.scope);
+            let (g, h) = (a.grant, b.grant);
+            if originals != observed || left.ancestor_generation != right.ancestor_generation
+                || a.backing[1] != b.backing[1] || a.resource != b.resource || a.unit != b.unit
+                || g.owner != h.owner || g.generation != h.generation
+                || g.load.backing[1] != h.load.backing[1]
+                || a.backing[0] == b.backing[0] || a.backing[0] == a.backing[1]
+                || b.backing[0] == b.backing[1] || g.allocation == h.allocation
+                || g.proposal.offer.request.original == h.proposal.offer.request.original
+                || g.proposal.protection == h.proposal.protection
+            {
+                return None;
+            }
+            for l in [g.load, h.load] {
+                if [l.prior, l.external, l.competing, l.ancestor_extra] != [0; 4] {
+                    return None;
+                }
+            }
+
+            // Check both original peaks individually. B remains an unsent
+            // proposal. Keep only A's account for the entire history.
+            let bind = |i: usize| {
+                let s = originals[i].scope;
+                Account::bind_with_recovery_scope(
+                    s.grant, None, RequestBasis::BoundRequest,
+                    Some(observed[i].scope.grant.proposal), protection[i], None, s,
+                )
+            };
+            let first = bind(0);
+            if first.cover != Cover::Matched || bind(1).cover != Cover::Matched {
+                return None;
+            }
+            Some(Self { originals, first })
+        }
+
+        pub(super) fn local(&mut self, event: Event) {
+            self.first.local(event);
+        }
+
+        pub(super) fn independent(&mut self, event: Independent) {
+            self.first.independent(event);
+        }
+
+        pub(super) fn settlement(&mut self, proof: Settlement) {
+            self.first.settlement(proof);
+        }
+
+        pub(super) fn restart(&mut self) {
+            self.first.restart();
+        }
+
+        pub(super) fn observe_headroom(
+            &mut self,
+            link: Option<LimitLink>,
+            reading: Option<Reading>,
+        ) {
+            self.first.observe_headroom(link, reading);
+        }
+
+        #[cfg(test)]
+        pub(super) fn evidence(&self) -> (&Account, [Position; 2]) {
+            (&self.first, self.originals)
+        }
+
+        // Arithmetic only. Neither a bound nor absence of recorded
+        // quarantine establishes eligibility, progress or authority.
+        pub(super) fn compare(&self) -> AncestorComparison {
+            let b = self.originals[1].scope.grant.load;
+            let total = self.first.retained().and_then(|a| a[1].checked_add(b.required(false)?[1]));
+            let demand = match total {
+                Some(n) if n > b.backing[1] => Demand::Exceeds(n),
+                Some(n) => Demand::Within(n),
+                None => Demand::Overflow,
+            };
+            AncestorComparison { demand, quarantined: self.first.quarantined() }
+        }
+    }
 }
 
 // Synthetic ci-recover startup only. Supply the earlier meaning of the
@@ -6259,5 +6382,262 @@ mod tests {
         reduced(&a);
         check(&mut a);
         reduced(&a);
+    }
+
+    use super::reservation::{AncestorComparison, AncestorPair, Demand};
+    use super::reservation::{Position, SeparateIncrements};
+    use Demand::{Exceeds, Overflow, Within};
+
+    fn positions(surviving: u64, limit: u64) -> [Position; 2] {
+        let mut g = grant();
+        g.load = Load {
+            prior: 0, external: 0, competing: 0, ancestor_extra: 0,
+            backing: [18, limit], ..g.load
+        };
+        let a = Position { scope: recovery_scope(g), ancestor_generation: id(101) };
+        let mut b = a;
+        b.scope.backing[0] = id(102);
+        b.scope.constraint = id(103);
+        b.scope.routes = id(104);
+        let h = &mut b.scope.grant;
+        h.allocation = id(105);
+        h.proposal.offer.request.original = id(106);
+        h.proposal.offer.request.correlation = id(107);
+        h.proposal.authority = Prior::Earlier(id(108));
+        h.proposal.protection = Prior::Earlier(id(109));
+        h.proposal.custody = Prior::Earlier(id(110));
+        h.load.surviving = surviving;
+        [a, b]
+    }
+
+    fn paired(earlier: Option<SeparateIncrements>, p: [Position; 2]) -> Option<AncestorPair> {
+        let protection = p.map(|p| Protection::Earlier(p.scope.grant));
+        AncestorPair::bind(earlier, p, protection)
+    }
+
+    fn first_committed(earlier: SeparateIncrements, observed: [Position; 2]) -> AncestorPair {
+        let mut pair = paired(Some(earlier), observed).unwrap();
+        pair.local(Event::SendEntered(send()));
+        pair.independent(Actionable(transfer()));
+        hand_off_only(pair.evidence().0);
+        pair
+    }
+
+    fn check_pair(
+        pair: &AncestorPair,
+        originals: [Position; 2],
+        retained: u64,
+        demand: Demand,
+        quarantined: bool,
+    ) {
+        let expected = AncestorComparison { demand, quarantined };
+        for _ in 0..2 {
+            assert_eq!(pair.compare(), expected);
+        }
+        let (a, positions) = pair.evidence();
+        assert!(positions == originals);
+        assert_eq!(a.cover(), &Cover::Matched);
+        assert_eq!(a.retained(), Some([retained; 2]));
+        assert_eq!(a.history().sends(), Sends::One(send()));
+        assert_eq!(a.history().exposure().submission, Some(transfer()));
+        assert_eq!(a.quarantined(), quarantined);
+    }
+
+    #[test]
+    fn the_unsent_peak_stays_fixed_as_the_first_charge_changes() {
+        for (surviving, limit, peak, reduced) in [
+            (5, 35, Exceeds(36), 24),
+            (4, 35, Within(35), 23),
+            (5, 99, Within(36), 24),
+        ] {
+            let earlier = SeparateIncrements(positions(surviving, limit));
+            let p = positions(surviving, limit);
+            let g = p[0].scope.grant;
+            let mut pair = first_committed(earlier, p);
+            check_pair(&pair, p, 18, peak, false);
+            assert_eq!(pair.evidence().0.fresh(), Fresh::Outstanding);
+            for _ in 0..2 {
+                pair.settlement(proof(g));
+                check_pair(&pair, p, 6, Within(reduced), false);
+                assert_eq!(pair.evidence().0.fresh(), Fresh::NeedsIndependentAssessment);
+            }
+            for _ in 0..2 {
+                pair.observe_headroom(Some(limit_link(g)), Some(hard_total(g, 5)));
+                check_pair(&pair, p, 18, peak, true);
+                pair.settlement(proof(g));
+                pair.observe_headroom(
+                    Some(LimitLink { original: id(111), reading: id(112), ..limit_link(g) }),
+                    Some(Reading { original: id(112), ..hard_total(g, 7) }),
+                );
+                check_pair(&pair, p, 18, peak, true);
+                let a = pair.evidence().0;
+                assert_eq!(a.headroom_conflict(), Some((id(93), 5)));
+                assert_eq!(a.fresh(), Fresh::Quarantined);
+                hand_off_only(a);
+            }
+        }
+    }
+
+    #[test]
+    fn settlement_after_owner_loss_reduces_demand_without_lifting_quarantine() {
+        let earlier = SeparateIncrements(positions(5, 35));
+        let p = positions(5, 35);
+        let g = p[0].scope.grant;
+        let mut pair = first_committed(earlier, p);
+        pair.independent(OwnerLost(Some(24)));
+        check_pair(&pair, p, 18, Exceeds(36), true);
+        pair.settlement(proof(g));
+        check_pair(&pair, p, 6, Within(24), true);
+        assert_eq!(pair.evidence().0.fresh(), Fresh::Quarantined);
+        hand_off_only(pair.evidence().0);
+        pair.observe_headroom(Some(limit_link(g)), Some(hard_total(g, 5)));
+        check_pair(&pair, p, 18, Exceeds(36), true);
+    }
+
+    #[test]
+    fn restart_or_late_disproof_restores_the_peak_even_with_spare_backing() {
+        for restart in [false, true] {
+            let earlier = SeparateIncrements(positions(5, 99));
+            let p = positions(5, 99);
+            let g = p[0].scope.grant;
+            let mut pair = first_committed(earlier, p);
+            pair.settlement(proof(g));
+            check_pair(&pair, p, 6, Within(24), false);
+            if restart {
+                pair.restart();
+            } else {
+                pair.independent(Effect(consequence(), None));
+            }
+            check_pair(&pair, p, 18, Within(36), true);
+            pair.settlement(proof(g));
+            check_pair(&pair, p, 18, Within(36), true);
+            let r = pair.evidence().0.history();
+            if restart {
+                assert_eq!(r.assessment(), Unsupported);
+            } else {
+                assert_eq!(r.exposure().effect, Some(consequence()));
+            }
+        }
+    }
+
+    #[test]
+    fn agreement_cannot_supply_or_replace_either_designated_position() {
+        let p = positions(5, 35);
+        let [a, b] = p;
+        // No independent designation, including uncertain separation of recovery.
+        assert!(paired(None, p).is_none());
+        let reject = |observed| {
+            assert!(paired(Some(SeparateIncrements(p)), observed).is_none());
+            assert!(paired(Some(SeparateIncrements(observed)), p).is_none());
+        };
+        reject([b, a]);
+        reject([a, a]);
+        reject([b, b]);
+        reject(positions(4, 35));
+        reject(positions(5, 99));
+        for i in 0..2 {
+            let mut other = p;
+            other[i].scope.routes = id(120);
+            reject(other);
+            let mut other = p;
+            other[i].scope.grant.proposal.offer.request.manager = id(120);
+            reject(other);
+            let mut other = p;
+            other[i].scope.grant.load.working -= 1;
+            other[i].scope.grant.load.partial += 1;
+            reject(other);
+            for bad in [
+                Protection::Missing, Protection::Circular, Protection::Late,
+                Protection::Earlier(p[1 - i].scope.grant),
+            ] {
+                let mut protection = p.map(|x| Protection::Earlier(x.scope.grant));
+                protection[i] = bad;
+                assert!(AncestorPair::bind(Some(SeparateIncrements(p)), p, protection).is_none());
+            }
+        }
+    }
+
+    fn incompatible(p: [Position; 2]) {
+        assert!(paired(Some(SeparateIncrements(p)), p).is_none());
+    }
+
+    #[test]
+    fn even_designated_positions_need_distinct_originals_and_one_common_limit() {
+        let [a, b] = positions(5, 99);
+        let x = id(120);
+        let s = b.scope;
+        incompatible([a, a]);
+        incompatible([a, Position { ancestor_generation: x, ..b }]);
+        for scope in [
+            RecoveryScope { resource: x, ..s },
+            RecoveryScope { unit: x, ..s },
+            RecoveryScope { backing: [s.backing[0], x], ..s },
+            RecoveryScope { backing: a.scope.backing, ..s },
+            RecoveryScope { backing: [s.backing[1]; 2], ..s },
+        ] {
+            incompatible([a, Position { scope, ..b }]);
+        }
+        let g = a.scope.grant;
+        let h = s.grant;
+        let mut duplicate = h;
+        duplicate.proposal.offer.request.original = g.proposal.offer.request.original;
+        let protection = g.proposal.protection;
+        for grant in [
+            duplicate,
+            Grant { allocation: g.allocation, ..h },
+            Grant { proposal: Proposal { protection, ..h.proposal }, ..h },
+            Grant { owner: x, ..h },
+            Grant { generation: x, ..h },
+            Grant { load: Load { backing: [18, 98], ..h.load }, ..h },
+        ] {
+            incompatible([a, Position { scope: RecoveryScope { grant, ..s }, ..b }]);
+        }
+    }
+
+    #[test]
+    fn reject_ambiguous_liabilities_or_an_unsupported_peak_on_either_side() {
+        let mut p = positions(5, 99);
+        for pos in &mut p {
+            pos.scope.grant.load.backing[0] = 90;
+        }
+        let mut overlapping = p;
+        for pos in &mut overlapping {
+            pos.scope.grant.load.ancestor_extra = 1;
+        }
+        incompatible(overlapping);
+        for i in 0..2 {
+            let l = p[i].scope.grant.load;
+            for load in [
+                Load { prior: 1, ..l },
+                Load { external: 1, ..l },
+                Load { competing: 1, ..l },
+                Load { ancestor_extra: 1, ..l },
+                Load { recovery: 0, ..l },
+                Load { backing: [17, 99], ..l },
+                Load { surviving: u64::MAX, ..l },
+            ] {
+                let mut other = p;
+                other[i].scope.grant.load = load;
+                incompatible(other);
+            }
+        }
+    }
+
+    #[test]
+    fn a_joint_overflow_can_recur_after_an_exact_reduction() {
+        let large = || {
+            let mut p = positions(u64::MAX - 19, u64::MAX);
+            p[1].scope.grant.load.backing[0] = u64::MAX;
+            p
+        };
+        let earlier = SeparateIncrements(large());
+        let p = large();
+        let mut pair = first_committed(earlier, p);
+        check_pair(&pair, p, 18, Overflow, false);
+        pair.settlement(proof(p[0].scope.grant));
+        check_pair(&pair, p, 6, Within(u64::MAX), false);
+        pair.settlement(proof(p[1].scope.grant));
+        check_pair(&pair, p, 18, Overflow, true);
+        hand_off_only(pair.evidence().0);
     }
 }
